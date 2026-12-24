@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Ink — try it on your own skin</title>
+<style>
+  :root{--bg:#0b0b0d;--line:#232329;--dim:#8b8b95;--warm:#e7c9a3;--card:#121216}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:#f2efe9;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+  header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}
+  .brand{font-size:12px;letter-spacing:.32em;text-transform:uppercase}
+  .brand span{color:var(--warm)}
+  .studio{font-size:11px;color:var(--dim);letter-spacing:.08em;text-align:right}
+  #stage{position:relative;width:100%;background:#000;touch-action:none;overflow:hidden}
+  #c{display:block;width:100%;height:auto}
+  .hint{position:absolute;left:10px;bottom:10px;font-size:11px;color:#fff;background:rgba(0,0,0,.55);
+    padding:6px 9px;border-radius:6px;pointer-events:none;transition:opacity .4s}
+  .badge{position:absolute;right:10px;top:10px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;
+    color:#0b0b0d;background:var(--warm);padding:5px 8px;border-radius:4px;display:none}
+  #panel{padding:12px 14px 26px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .lbl{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);min-width:64px}
+  .designs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+  .d{width:44px;height:44px;flex:0 0 auto;border:1px solid var(--line);border-radius:6px;background:#0f0f13;
+    display:grid;place-items:center;cursor:pointer;padding:3px}
+  .d img{width:100%;height:100%;object-fit:contain;filter:invert(1)}
+  .d.on{border-color:var(--warm);background:#191612}
+  .bodies{display:flex;gap:6px}
+  .b{width:56px;height:44px;border:1px solid var(--line);border-radius:6px;overflow:hidden;cursor:pointer;padding:0;background:#0f0f13}
+  .b img{width:100%;height:100%;object-fit:cover;opacity:.85}
+  .b.on{border-color:var(--warm)} .b.on img{opacity:1}
+  button.btn{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#cfcac2;background:#141418;
+    border:1px solid var(--line);border-radius:999px;padding:8px 12px;cursor:pointer}
+  button.btn.on{border-color:var(--warm);color:var(--warm)}
+  button.btn.primary{background:var(--warm);color:#141216;border-color:var(--warm);font-weight:600}
+  input[type=range]{-webkit-appearance:none;width:100%;height:2px;background:#33333b;border-radius:2px;outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;border-radius:50%;background:var(--warm)}
+  .slider{flex:1;min-width:120px}
+  .val{font-size:11px;color:var(--dim);min-width:52px;text-align:right}
+  input[type=text],input[type=url]{background:#141418;border:1px solid var(--line);border-radius:6px;color:#f2efe9;
+    padding:8px 10px;font-size:12px;width:100%}
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .note{font-size:11px;color:#6f6f78;line-height:1.6;margin-top:8px}
+  .file{display:none}
+  a.wa{display:block;text-align:center;text-decoration:none;background:var(--warm);color:#141216;
+    font-weight:600;font-size:12px;letter-spacing:.06em;padding:12px;border-radius:8px;margin-top:12px}
+  footer{padding:10px 16px 28px;font-size:10px;color:#55555e;line-height:1.7}
+  .cal{position:fixed;left:0;right:0;top:0;background:var(--warm);color:#141216;font-size:11px;
+    text-align:center;padding:8px;display:none;z-index:9}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Ink <span>/</span> your skin</div>
+  <div class="studio" id="studioName">YOUR STUDIO</div>
+</header>
+<div class="cal" id="calBar">Tap two points on a bank card in the photo to set real size. Tap here to cancel.</div>
+
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div class="badge" id="maskBadge">skin mask on</div>
+  <div class="hint" id="hint">Drag the design. Corner to resize, top handle to rotate.</div>
+</div>
+
+<div id="panel">
+  <div class="row"><div class="lbl">Design</div><div class="designs" id="designs"></div>
+    <button class="btn" id="upDesign">Upload</button></div>
+  <div class="row"><div class="lbl">Body</div><div class="bodies" id="bodies"></div>
+    <button class="btn" id="upPhoto">Your photo</button></div>
+  <div class="row"><div class="lbl">Size</div><input class="slider" id="size" type="range" min="2" max="40" step="0.5" value="12"><div class="val" id="sizeVal">12 cm</div></div>
+  <div class="row"><div class="lbl">Curve</div><input class="slider" id="curve" type="range" min="0" max="100" step="1" value="35"><div class="val" id="curveVal">35%</div></div>
+  <div class="row"><div class="lbl">Rotate</div><input class="slider" id="rot" type="range" min="-180" max="180" step="1" value="0"><div class="val" id="rotVal">0°</div></div>
+  <div class="row"><div class="lbl">Ink</div>
+    <button class="btn on" id="fresh">Fresh</button><button class="btn" id="healed">Healed</button>
+    <button class="btn" id="calibrate">Set real size</button></div>
+  <div class="row"><div class="lbl">Studio</div><input type="text" id="studio" placeholder="Studio name" value="YOUR STUDIO"></div>
+  <div class="split">
+    <input type="url" id="wa" placeholder="WhatsApp link, e.g. https://wa.me/201234567890">
+    <button class="btn primary" id="save">Save preview</button>
+  </div>
+  <a class="wa" id="book" href="#" target="_blank" rel="noopener">Book this placement on WhatsApp</a>
+  <div class="note" id="status">Loading the skin model…</div>
+</div>
+
+<footer>
+  Built on <b>tattoo-try-on</b> by lorishui (MIT) · skin segmentation by MediaPipe Selfie Multiclass (Apache 2.0) · sample bodies generated for this demo, no real people, no stock photos. Nothing you upload leaves your phone.
+</footer>
+<input class="file" type="file" id="designFile" accept="image/*">
+<input class="file" type="file" id="photoFile" accept="image/*">
+<script type="module">
+import { FilesetResolver, ImageSegmenter } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const stage = document.getElementById('stage');
+const statusEl = document.getElementById('status'), hintEl = document.getElementById('hint');
+const badge = document.getElementById('maskBadge');
+
+const state = {
+  photo: null,            // Image
+  photoName: '',
+  design: null,           // Image
+  designName: 'moth',
+  x: 0, y: 0, w: 120, rot: 0,
+  sizeCm: 12, curve: 0.35,
+  mode: 'fresh',          // fresh | healed
+  ppcm: 0,                // pixels per cm, 0 = not calibrated
+  studio: 'YOUR STUDIO',
+  wa: '',
+  maskCanvas: null,       // skin mask, photo pixels
+  maskOk: false,
+  calibrating: false, calPts: []
+};
+
+// ---------- designs drawn in code, no image assets ----------
+function makeDesign(draw, size = 512) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const x = c.getContext('2d'); x.translate(size/2, size/2);
+  x.strokeStyle = '#0a0a0a'; x.fillStyle = '#0a0a0a';
+  x.lineWidth = size*0.036; x.lineCap = 'round'; x.lineJoin = 'round';
+  draw(x, size);
+  const img = new Image(); img.src = c.toDataURL(); return img;
+}
+const DES = {
+  moth: (x,s)=>{ const u=s/512;
+    x.beginPath(); x.ellipse(0,0,20*u,92*u,0,0,Math.PI*2); x.stroke();
+    for(const d of [-1,1]){
+      x.beginPath(); x.moveTo(6*u*d,-30*u);
+      x.bezierCurveTo(90*u*d,-150*u,210*u*d,-120*u,196*u*d,-26*u);
+      x.bezierCurveTo(186*u*d,34*u,90*u*d,40*u,10*u*d,6*u); x.stroke();
+      x.beginPath(); x.moveTo(8*u*d,20*u);
+      x.bezierCurveTo(70*u*d,90*u,150*u*d,120*u,150*u*d,178*u);
+      x.bezierCurveTo(120*u*d,196*u,40*u*d,150*u,8*u*d,80*u); x.stroke();
+      x.beginPath(); x.moveTo(10*u*d,-70*u);
+      x.bezierCurveTo(30*u*d,-130*u,60*u*d,-160*u,74*u*d,-196*u); x.stroke();
+    }
+    x.beginPath(); x.arc(-18*u,-96*u,12*u,0,Math.PI*2); x.stroke();
+    x.beginPath(); x.arc(18*u,-96*u,12*u,0,Math.PI*2); x.stroke(); },
+  rose: (x,s)=>{ const u=s/512;
+    for(let i=0;i<4;i++){ x.beginPath(); x.arc(0,-10*u,(150-i*32)*u,0.5*i,4.2+0.5*i); x.stroke(); }
+    x.beginPath(); x.arc(0,-10*u,22*u,0,Math.PI*2); x.fill();
+    x.beginPath(); x.moveTo(-10*u,140*u); x.bezierCurveTo(-30*u,190*u,20*u,210*u,4*u,246*u); x.stroke();
+    x.beginPath(); x.moveTo(-16*u,178*u); x.bezierCurveTo(-90*u,150*u,-110*u,190*u,-70*u,214*u);
+    x.bezierCurveTo(-40*u,230*u,-20*u,200*u,-16*u,186*u); x.stroke(); },
+  dagger: (x,s)=>{ const u=s/512;
+    x.beginPath(); x.moveTo(0,-230*u); x.lineTo(34*u,-120*u); x.lineTo(34*u,120*u);
+    x.lineTo(-34*u,120*u); x.lineTo(-34*u,-120*u); x.closePath(); x.stroke();
+    x.beginPath(); x.moveTo(0,-230*u); x.lineTo(0,120*u); x.stroke();
+    x.beginPath(); x.moveTo(-96*u,120*u); x.lineTo(96*u,120*u); x.stroke();
+    x.beginPath(); x.moveTo(0,120*u); x.lineTo(0,230*u); x.stroke();
+    x.beginPath(); x.arc(0,244*u,20*u,0,Math.PI*2); x.stroke(); },
+  orb: (x,s)=>{ const u=s/512;
+    x.beginPath(); x.arc(0,0,180*u,0,Math.PI*2); x.stroke();
+    x.beginPath(); x.arc(0,0,150*u,0,Math.PI*2); x.stroke();
+    for(let i=0;i<16;i++){ const a=i*Math.PI/8;
+      x.beginPath(); x.moveTo(Math.cos(a)*150*u,Math.sin(a)*150*u);
+      x.lineTo(Math.cos(a)*(i%2?186:206)*u,Math.sin(a)*(i%2?186:206)*u); x.stroke(); }
+    x.beginPath(); x.arc(0,0,74*u,0,Math.PI*2); x.fill();
+    x.fillStyle='#fff'; x.beginPath(); x.arc(24*u,-16*u,58*u,0,Math.PI*2); x.fill(); },
+  snake: (x,s)=>{ const u=s/512;
+    x.beginPath(); x.moveTo(-150*u,150*u);
+    x.bezierCurveTo(-60*u,90*u,-170*u,10*u,-60*u,-30*u);
+    x.bezierCurveTo(40*u,-70*u,130*u,-30*u,120*u,40*u);
+    x.bezierCurveTo(112*u,96*u,40*u,100*u,30*u,60*u); x.stroke();
+    x.beginPath(); x.moveTo(30*u,60*u);
+    x.bezierCurveTo(24*u,26*u,74*u,4*u,112*u,-22*u);
+    x.bezierCurveTo(140*u,-42*u,150*u,-76*u,132*u,-104*u); x.stroke();
+    x.beginPath(); x.ellipse(122*u,-118*u,34*u,26*u,-0.35,0,Math.PI*2); x.fill(); },
+  script: (x,s)=>{ const u=s/512;
+    x.font=`italic ${150*u}px Georgia,"Times New Roman",serif`; x.textAlign='center'; x.textBaseline='middle';
+    x.fillText('stay',0,-70*u); x.fillText('wild',0,80*u); }
+};
+const ORDER = ['moth','rose','dagger','orb','snake','script'];
+for (const k of ORDER) DES[k] = makeDesign(DES[k]);
+
+// ---------- segmentation ----------
+let segmenter = null;
+async function initSeg(){
+  try{
+    const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    segmenter = await ImageSegmenter.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: MODEL, delegate: "CPU" },
+      runningMode: "IMAGE", outputCategoryMask: true, outputConfidenceMasks: false
+    });
+    statusEl.textContent = "Skin model ready. Pick a body or upload your photo.";
+    if (state.photo) buildMask();
+  }catch(e){
+    statusEl.textContent = "Skin model could not load, so ink is shown without the skin mask. Everything else works.";
+  }
+}
+function buildMask(){
+  if(!segmenter || !state.photo) return;
+  try{
+    const res = segmenter.segment(state.photo);
+    const cm = res.categoryMask;
+    const data = cm.getAsUint8Array ? cm.getAsUint8Array() : cm._data;
+    const mw = cm.width, mh = cm.height;
+    const m = document.createElement('canvas'); m.width = cv.width; m.height = cv.height;
+    const mc = m.getContext('2d'); const out = mc.createImageData(m.width, m.height);
+    let skin = 0;
+    for(let y=0;y<m.height;y++){
+      const sy = Math.min(mh-1, (y/m.height*mh)|0);
+      for(let x=0;x<m.width;x++){
+        const sx = Math.min(mw-1, (x/m.width*mw)|0);
+        const c = data[sy*mw+sx];
+        const i = (y*m.width+x)*4;
+        if(c===2||c===3){ out.data[i]=255; out.data[i+1]=255; out.data[i+2]=255; out.data[i+3]=255; skin++; }
+      }
+    }
+    mc.putImageData(out,0,0);
+    state.maskCanvas = m;
+    state.skinRatio = skin/(m.width*m.height);
+    state.maskOk = state.skinRatio > 0.02;
+    badge.style.display = state.maskOk ? 'block' : 'none';
+    if(!state.maskOk) statusEl.textContent = "Not much skin in this photo. Ink shows without the mask, so it may sit over clothes. Try a straight-on photo in even light.";
+    render();
+  }catch(e){ state.maskCanvas=null; state.maskOk=false; }
+}
+
+// ---------- render ----------
+let dpr = Math.min(devicePixelRatio || 1, 2);
+function layout(){
+  const w = stage.clientWidth || innerWidth;
+  const ar = state.photo ? state.photo.height/state.photo.width : 0.75;
+  const h = Math.round(w*ar);
+  cv.width = Math.round(w*dpr); cv.height = Math.round(h*dpr);
+  cv.style.width = w+'px'; cv.style.height = h+'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+function designSizePx(){
+  if(state.ppcm > 0) return state.sizeCm * state.ppcm;      // photo px
+  return Math.min(cv.width, cv.height*dpr) * (state.sizeCm/40); // fallback
+}
+function warpedDesign(dw){
+  const src = state.design; if(!src) return null;
+  const dh = dw * src.height/src.width;
+  const res = 2;
+  const out = document.createElement('canvas');
+  out.width = Math.max(2, Math.round(dw*res)); out.height = Math.max(2, Math.round(dh*res));
+  const o = out.getContext('2d');
+  const c = state.curve, N = 72;
+  const k = Math.sin(Math.PI/2*Math.max(c, 0.001)) || 1;
+  for(let i=0;i<N;i++){
+    const x0 = i/N*2-1, x1 = (i+1)/N*2-1;
+    const u0 = c < 0.02 ? x0 : Math.sin(x0*Math.PI/2)/k;
+    const u1 = c < 0.02 ? x1 : Math.sin(x1*Math.PI/2)/k;
+    const sw = (u1-u0)*src.width;
+    if(sw <= 0.01) continue;
+    o.drawImage(src, (u0*0.5+0.5)*src.width, 0, Math.max(sw,0.5), src.height,
+      (i/N)*out.width, 0, out.width/N+0.6, out.height);
+  }
+  if(c > 0.03){
+    const g = o.createLinearGradient(0,0,out.width,0);
+    g.addColorStop(0,'rgba(0,0,0,'+(0.10+0.22*c)+')');
+    g.addColorStop(0.18,'rgba(0,0,0,0)');
+    g.addColorStop(0.82,'rgba(0,0,0,0)');
+    g.addColorStop(1,'rgba(0,0,0,'+(0.10+0.22*c)+')');
+    o.globalCompositeOperation='source-atop'; o.fillStyle=g; o.fillRect(0,0,out.width,out.height);
+  }
+  return out;
+}
+function inkAlpha(){ return state.mode === 'fresh' ? 0.85 : 0.78; }
+function inkFilter(){ return state.mode === 'fresh' ? 'blur(0.6px) contrast(1.02) saturate(0.85)' : 'blur(1.3px) saturate(0.8) contrast(0.96)'; }
+
+function render(){
+  if(!state.photo) return;
+  const W = cv.width/dpr, H = cv.height/dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.globalCompositeOperation='source-over'; ctx.globalAlpha=1; ctx.filter='none';
+  ctx.clearRect(0,0,W,H);
+  ctx.drawImage(state.photo,0,0,W,H);
+  if(!state.design){ return; }
+  const dw = designSizePx(); if(!(dw>2)) return;
+  const warped = warpedDesign(dw); if(!warped) return;
+  const dh = dw*warped.height/warped.width;
+  // layer at canvas size so the mask can be applied in canvas space
+  const layer = document.createElement('canvas');
+  layer.width = cv.width; layer.height = cv.height;
+  const lc = layer.getContext('2d'); lc.setTransform(dpr,0,0,dpr,0,0);
+  lc.translate(state.x, state.y); lc.rotate(state.rot*Math.PI/180);
+  lc.drawImage(warped, -dw/2, -dh/2, dw, dh);
+  if(state.maskOk && state.maskCanvas){
+    lc.setTransform(1,0,0,1,0,0);
+    lc.globalCompositeOperation='destination-in';
+    lc.drawImage(state.maskCanvas,0,0);
+    lc.globalCompositeOperation='source-over';
+  }
+  ctx.save();
+  ctx.globalCompositeOperation='multiply';
+  ctx.globalAlpha = inkAlpha();
+  ctx.filter = inkFilter();
+  ctx.drawImage(layer,0,0,W,H);
+  ctx.restore();
+  if(!window.__exporting) drawHandles(dw,dh);
+}
+function drawHandles(dw,dh){
+  ctx.save();
+  ctx.translate(state.x,state.y); ctx.rotate(state.rot*Math.PI/180);
+  ctx.strokeStyle='rgba(231,201,163,.9)'; ctx.lineWidth=1;
+  ctx.setLineDash([4,4]); ctx.strokeRect(-dw/2,-dh/2,dw,dh);
+  ctx.setLineDash([]);
+  ctx.fillStyle='#e7c9a3';
+  for(const [hx,hy] of [[-dw/2,-dh/2],[dw/2,-dh/2],[dw/2,dh/2],[-dw/2,dh/2]]){
+    ctx.beginPath(); ctx.arc(hx,hy,5,0,Math.PI*2); ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(0,-dh/2-26,6,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle='rgba(231,201,163,.6)'; ctx.beginPath();
+  ctx.moveTo(0,-dh/2); ctx.lineTo(0,-dh/2-26); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- photos ----------
+function loadImage(src){ return new Promise((res,rej)=>{ const i=new Image(); i.crossOrigin='anonymous';
+  i.onload=()=>res(i); i.onerror=rej; i.src=src; }); }
+async function setPhoto(src, name){
+  state.photo = await loadImage(src); state.photoName = name;
+  state.ppcm = 0; state.sizeCm = 12; document.getElementById('size').value = 12;
+  layout();
+  state.x = cv.width/dpr*0.5; state.y = cv.height/dpr*0.5;
+  state.w = designSizePx();
+  state.maskCanvas = null; state.maskOk = false; badge.style.display='none';
+  render(); buildMask();
+}
+const BODIES = [
+  { id:'forearm', label:'Forearm', src:'body-forearm.jpg', x:0.44, y:0.47, cm:11, rot:-22, curve:0.55 },
+  { id:'upperarm', label:'Upper arm', src:'body-upperarm.jpg', x:0.55, y:0.42, cm:13, rot:-8, curve:0.6 }
+];
+async function useBody(b){
+  await setPhoto(b.src, b.label);
+  state.sizeCm = b.cm; document.getElementById('size').value = b.cm;
+  state.rot = b.rot; document.getElementById('rot').value = b.rot;
+  state.curve = b.curve; document.getElementById('curve').value = Math.round(b.curve*100);
+  state.x = cv.width/dpr*b.x; state.y = cv.height/dpr*b.y;
+  syncLabels(); render();
+}
+// cm calibration assumes nothing until the user sets it; sample bodies carry a known scale
+// (each sample photo was framed so the limb is ~9.5 cm across at the design's row)
+function sampleScale(b){ return b.id==='forearm' ? 34 : 30; }   // px per cm on the 1200px-wide sample
+
+// ---------- design UI ----------
+const designsEl = document.getElementById('designs');
+for(const k of ORDER){
+  const b = document.createElement('button'); b.className='d'+(k===state.designName?' on':''); b.dataset.k=k;
+  const im = document.createElement('img'); im.src = DES[k].src; im.alt = k; b.appendChild(im);
+  b.onclick = ()=>{ state.design = DES[k]; state.designName = k;
+    document.querySelectorAll('.d').forEach(d=>d.classList.toggle('on', d.dataset.k===k)); render(); };
+  designsEl.appendChild(b);
+}
+const bodiesEl = document.getElementById('bodies');
+for(const b of BODIES){
+  const el = document.createElement('button'); el.className='b'; el.title=b.label;
+  const im = document.createElement('img'); im.src=b.src; el.appendChild(im);
+  el.onclick = async ()=>{ document.querySelectorAll('.b').forEach(x=>x.classList.remove('on'));
+    el.classList.add('on'); await useBody(b); state.ppcm = sampleScale(b)*cv.width/dpr/1200; render(); };
+  bodiesEl.appendChild(el);
+}
+document.getElementById('upDesign').onclick = ()=>document.getElementById('designFile').click();
+document.getElementById('upPhoto').onclick = ()=>document.getElementById('photoFile').click();
+document.getElementById('designFile').onchange = e=>{
+  const f = e.target.files[0]; if(!f) return;
+  const url = URL.createObjectURL(f);
+  loadImage(url).then(img=>{ state.design = img; state.designName='upload';
+    document.querySelectorAll('.d').forEach(d=>d.classList.remove('on')); render(); });
+};
+document.getElementById('photoFile').onchange = e=>{
+  const f = e.target.files[0]; if(!f) return;
+  const url = URL.createObjectURL(f);
+  setPhoto(url, f.name).then(()=>{ state.ppcm = 0; statusEl.textContent =
+    "Photo loaded. Use Set real size and tap two corners of a bank card so the tattoo is the right size."; });
+};
+
+// ---------- pointer: drag, resize, rotate ----------
+let drag = null;
+function pos(e){ const r = cv.getBoundingClientRect(); return { x:(e.clientX-r.left), y:(e.clientY-r.top) }; }
+function hitHandle(p, dw, dh){
+  const a = -state.rot*Math.PI/180;
+  const dx = p.x-state.x, dy = p.y-state.y;
+  const lx = dx*Math.cos(a)-dy*Math.sin(a), ly = dx*Math.sin(a)+dy*Math.cos(a);
+  if(Math.hypot(lx, ly+dh/2+26) < 20) return 'rot';
+  const cs = [[-dw/2,-dh/2],[dw/2,-dh/2],[dw/2,dh/2],[-dw/2,dh/2]];
+  for(let i=0;i<4;i++) if(Math.hypot(lx-cs[i][0], ly-cs[i][1]) < 20) return 'size'+i;
+  if(Math.abs(lx) < dw/2 && Math.abs(ly) < dh/2) return 'move';
+  return null;
+}
+cv.addEventListener('pointerdown', e=>{
+  cv.setPointerCapture(e.pointerId);
+  const p = pos(e);
+  if(state.calibrating){ state.calPts.push(p); if(state.calPts.length===2) finishCal(); return; }
+  const dw = designSizePx(), dh = dw*(state.design?state.design.height/state.design.width:1);
+  const h = hitHandle(p, dw, dh);
+  drag = h ? { mode:h, p, x0:state.x, y0:state.y, w0:state.w, r0:state.rot } : null;
+  hintEl.style.opacity = 0;
+});
+cv.addEventListener('pointermove', e=>{
+  if(!drag) return;
+  const p = pos(e);
+  if(drag.mode==='move'){ state.x = drag.x0 + (p.x-drag.p.x); state.y = drag.y0 + (p.y-drag.p.y); }
+  else if(drag.mode.startsWith('size')){
+    const d0 = Math.hypot(drag.p.x-state.x, drag.p.y-state.y);
+    const d1 = Math.hypot(p.x-state.x, p.y-state.y);
+    state.w = Math.max(24, drag.w0 * (d1/Math.max(d0,1)));
+    if(state.ppcm>0){ state.sizeCm = Math.round(state.w/state.ppcm*10)/10;
+      document.getElementById('size').value = Math.min(40, state.sizeCm); }
+  } else if(drag.mode==='rot'){
+    state.rot = Math.round((Math.atan2(p.y-state.y, p.x-state.x)*180/Math.PI)+90);
+    document.getElementById('rot').value = Math.max(-180, Math.min(180, state.rot));
+  }
+  syncLabels(); render();
+});
+cv.addEventListener('pointerup', ()=>{ drag = null; });
+
+// ---------- calibration ----------
+const calBar = document.getElementById('calBar');
+document.getElementById('calibrate').onclick = ()=>{
+  state.calibrating = !state.calibrating; state.calPts = [];
+  calBar.style.display = state.calibrating ? 'block' : 'none';
+  if(state.calibrating) statusEl.textContent = "Tap two opposite corners of a bank card in the photo. A card is 8.56 cm wide.";
+};
+calBar.onclick = ()=>{ state.calibrating=false; state.calPts=[]; calBar.style.display='none'; };
+function finishCal(){
+  const [a,b] = state.calPts;
+  const px = Math.hypot(a.x-b.x, a.y-b.y);
+  state.ppcm = px/8.56;                       // card long edge in cm
+  state.sizeCm = Math.round(state.w/state.ppcm*10)/10;
+  document.getElementById('size').value = Math.min(40, Math.max(2, state.sizeCm));
+  state.calibrating = false; calBar.style.display='none'; state.calPts = [];
+  statusEl.textContent = "Real size set: " + (Math.round(px/8.56*10)/10) + " pixels per cm. The tattoo now shows its true width.";
+  syncLabels(); render();
+}
+
+// ---------- controls ----------
+function syncLabels(){
+  document.getElementById('sizeVal').textContent = state.sizeCm.toFixed(1).replace('.0','')+' cm';
+  document.getElementById('curveVal').textContent = Math.round(state.curve*100)+'%';
+  document.getElementById('rotVal').textContent = Math.round(state.rot)+'°';
+}
+document.getElementById('size').oninput = e=>{ state.sizeCm = parseFloat(e.target.value);
+  if(state.ppcm>0) state.w = state.sizeCm*state.ppcm; syncLabels(); render(); };
+document.getElementById('curve').oninput = e=>{ state.curve = parseFloat(e.target.value)/100; syncLabels(); render(); };
+document.getElementById('rot').oninput = e=>{ state.rot = parseFloat(e.target.value); syncLabels(); render(); };
+const freshBtn = document.getElementById('fresh'), healedBtn = document.getElementById('healed');
+freshBtn.onclick = ()=>{ state.mode='fresh'; freshBtn.classList.add('on'); healedBtn.classList.remove('on'); render(); };
+healedBtn.onclick = ()=>{ state.mode='healed'; healedBtn.classList.add('on'); freshBtn.classList.remove('on'); render(); };
+document.getElementById('studio').oninput = e=>{ state.studio = e.target.value || 'YOUR STUDIO';
+  document.getElementById('studioName').textContent = state.studio.toUpperCase(); };
+document.getElementById('wa').oninput = e=>{ state.wa = e.target.value.trim();
+  const a = document.getElementById('book'); a.href = state.wa || '#'; };
+document.getElementById('save').onclick = ()=>{
+  window.__exporting = true; render();
+  const a = document.createElement('a');
+  a.download = 'tattoo-preview.png';
+  a.href = cv.toDataURL('image/png');
+  a.click();
+  window.__exporting = false; setTimeout(render, 60);
+};
+addEventListener('resize', ()=>{ if(!state.photo) return; const px = state.x/(cv.width/dpr), py = state.y/(cv.height/dpr);
+  layout(); state.x = px*cv.width/dpr; state.y = py*cv.height/dpr; render(); });
+
+// ---------- start ----------
+state.design = DES[state.designName];
+syncLabels();
+await useBody(BODIES[0]);
+document.querySelector('.b').classList.add('on');
+state.ppcm = sampleScale(BODIES[0])*cv.width/dpr/1200;
+state.w = state.sizeCm*state.ppcm;
+render();
+initSeg();
+window.__ready = true;
+</script>
+</body>
+</html>
