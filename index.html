@@ -500,7 +500,7 @@ function compositeInk(layerCanvas){
     const L = lumBuf[i], Lb = lumBlur[i];
     const detail = L - Lb;
     // ink darkens with the photo's own light: shadows hold more, highlights lift
-    const shade = 0.55 + 1.05*(1 - Lb);
+    const shade = 0.57 + 1.05*(1 - Lb);
     const cell = (((i/W)|0)>>3)*W + (((i%W)|0)>>3);
     const mott = 0.97 + 0.06*jitter(cell*13);
     // density follows the needle work: a darker stroke took more passes, so it holds more ink
@@ -1013,7 +1013,7 @@ for(const k of ORDER){
 }
 // real artwork, credited on the page: a studio judges the drawing as hard as the app
 const ART = [
-  { k:'engraving', src:'design-engraving-v6.png', label:'Rose engraving', defaultCm:11,
+  { k:'engraving', src:'design-engraving-v9.png', label:'Rose engraving', defaultCm:11,
     credit:'Redouté, Rosa gallica regalis · public domain (Wikimedia Commons)' },
   { k:'rose', src:'design-rose.png', label:'Rose line art',
     credit:'generated for this demo, free to use' }
