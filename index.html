@@ -82,6 +82,7 @@
 <div id="panel">
   <div class="row"><div class="lbl">Design</div><div class="designs" id="designs"></div>
     <button class="btn" id="upDesign">Upload</button></div>
+  <div class="sugg" id="credit">Rose engraving · Redouté, Rosa gallica regalis · public domain (Wikimedia Commons)</div>
   <div class="sugg" id="sugg"></div>
   <div class="row"><div class="lbl">Body</div><div class="bodies" id="bodies"></div>
     <button class="btn" id="upPhoto">Your photo</button></div>
@@ -482,7 +483,7 @@ function compositeInk(layerCanvas){
   const sa = skinMedian || {r:170,g:135,b:115};
   const out = ctx.createImageData(W,H);
   const O = out.data;
-  const strength = state.mode === 'fresh' ? 0.96 : 0.62;   // healed sits much lighter
+  const strength = state.mode === 'fresh' ? 0.96 : 0.93;   // healed sits much lighter
   for(let i=0,p=0;i<W*H;i++,p+=4){
     let a = A[p+3]/255;
     const ab = BA[p+3]/255;                       // the stroke a pixel wider than the design
@@ -492,7 +493,7 @@ function compositeInk(layerCanvas){
     // fade toward the limb silhouette instead of a binary cut
     if(softBuf && !window.__dbgNoSoft){ const m = softBuf[p+3]/255; a *= Math.min(1, m/0.55); }
     // needle irregularity: the edge is not a printed line
-    a *= 0.90 + 0.20*jitter(i);
+    a *= 0.98 + 0.04*jitter(i);
     if(window.__dbgA){ const v=Math.round(a*255); O[p]=O[p+1]=O[p+2]=v; O[p+3]=255; continue; }
     if(a <= 0.002){ O[p]=P[p]; O[p+1]=P[p+1]; O[p+2]=P[p+2]; O[p+3]=255; continue; }
     const L = lumBuf[i], Lb = lumBlur[i];
@@ -500,44 +501,37 @@ function compositeInk(layerCanvas){
     // ink darkens with the photo's own light: shadows hold more, highlights lift
     const shade = 0.78 + 0.32*(1 - Lb);
     const cell = (((i/W)|0)>>3)*W + (((i%W)|0)>>3);
-    const mott = 0.90 + 0.18*jitter(cell*13);
+    const mott = 0.97 + 0.06*jitter(cell*13);
     // density follows the needle work: a darker stroke took more passes, so it holds more ink
     const dL = (A[p]*0.299 + A[p+1]*0.587 + A[p+2]*0.114)/255;
     const dens = 0.78 + 0.36*(1 - (a > 0.15 ? dL : 0.5));
     // slow blotching: a healed piece is never one even density edge to edge
-    const blotch = 0.87 + 0.26*jitter(((((i/W)|0)>>6)*977 + (((i%W)|0)>>6))*7);
+    const blotch = 0.96 + 0.08*jitter(((((i/W)|0)>>4)*977 + (((i%W)|0)>>4))*7);
     const d = Math.min(0.93, Math.pow(a,0.70) * strength * shade * mott * dens * blotch);
     // ink is a darkened, slightly desaturated version of the skin it sits in
-    const ir = sa.r*0.19 + 5, ig = sa.g*0.19 + 5, ib = sa.b*0.20 + 8;
+    const ir = sa.r*0.06 + 2, ig = sa.g*0.06 + 2, ib = sa.b*0.07 + 4;
     let r = P[p]*(1-d) + ir*d;
     let g = P[p+1]*(1-d) + ig*d;
     let b = P[p+2]*(1-d) + ib*d;
     // the photo's own grain survives inside the stroke, multiplicatively so it cannot wash the ink out
     const edge = 1 - Math.min(1, a*1.8);   // 1 at the very edge, 0 inside the stroke
-    const tex = 1 + detail*(3.4*a + 3.0*edge);
+    const tex = 1 + detail*(3.4*a + 0.6*edge);
     r *= tex; g *= tex; b *= tex;
     // arm hair drawn back over the ink at partial alpha
     if(hairBuf && !window.__dbgNoHair){
       const hm = hairBuf[p+3]/255;
-      if(hm > 0.35){ const k = Math.min(0.30, hm*0.34); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
+      if(hm > 0.35){ const k = Math.min(0.17, hm*0.20); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
     }
     // fine arm hair the segmenter cannot see: any thin dark structure in the photo
     // that sits below the local brightness is hair, a crease or a pore, and ink
     // never covers those
     if(!window.__dbgNoHair && Lb > 0.04){
       const strand = (Lb - L) / (0.12 * Lb);
-      if(strand > 0.45){ const k = Math.min(0.34, (strand - 0.45) * 0.9);
+      if(strand > 0.45){ const k = Math.min(0.17, (strand - 0.45) * 0.55);
         r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
     }
     // the outermost band of a stroke is not a printed edge: ink diffuses a fraction
     // of a millimetre into the skin and reads a shade lighter and bluer there
-    if(band > 0.02){
-      const k = Math.min(0.10, band*0.09);
-      const lum = 0.299*r + 0.587*g + 0.114*b;
-      r = r*(1-k) + (lum*1.03 + 7)*k;
-      g = g*(1-k) + (lum*1.01 + 8)*k;
-      b = b*(1-k) + (lum*1.00 + 12)*k;
-    }
     O[p]   = r < 0 ? 0 : r > 255 ? 255 : r;
     O[p+1] = g < 0 ? 0 : g > 255 ? 255 : g;
     O[p+2] = b < 0 ? 0 : b > 255 ? 255 : b;
@@ -934,7 +928,7 @@ function updateStatus(){
     : (lastAuto.seg === 'skin outline' ? 'the limb in your photo' : ('the ' + lastAuto.seg.toLowerCase()));
   const how = state.calibrated
     ? 'measured against a bank card'
-    : 'estimated, tap Set real size to measure it';
+    : 'estimated from an assumed 9 cm forearm, tap Set real size to measure it';
   const cm = (state.sizeCm || lastAuto.cm).toFixed(1).replace('.0','');
   statusEl.textContent = "On " + where + " at " + cm + " cm, " + how + ".";
   selfCheck();
@@ -1008,6 +1002,31 @@ for(const k of ORDER){
     document.querySelectorAll('.d').forEach(d=>d.classList.toggle('on', d.dataset.k===k));
     drawSuggestions(); autoPlace(); };
   designsEl.appendChild(b);
+}
+// real artwork, credited on the page: a studio judges the drawing as hard as the app
+const ART = [
+  { k:'engraving', src:'design-engraving.png', label:'Rose engraving',
+    credit:'Redouté, Rosa gallica regalis · public domain (Wikimedia Commons)' },
+  { k:'rose', src:'design-rose.png', label:'Rose line art',
+    credit:'generated for this demo, free to use' }
+];
+for(const a of ART){
+  const full = new Image(); full.crossOrigin = 'anonymous'; full.src = a.src;
+  const b = document.createElement('button'); b.className='d'; b.dataset.k = a.k;
+  b.title = a.label + ' · ' + a.credit;
+  const th = document.createElement('img'); th.src = a.src; th.alt = a.label; b.appendChild(th);
+  b.onclick = ()=>{ state.design = full; state.designName = a.k; state.designChosen = true;
+    document.querySelectorAll('.d').forEach(d=>d.classList.toggle('on', d.dataset.k === a.k));
+    const cr = document.getElementById('credit'); if(cr) cr.textContent = a.label + ' · ' + a.credit;
+    drawSuggestions(); autoPlace(); };
+  designsEl.insertBefore(b, designsEl.firstChild);
+  if(a.k === 'engraving'){
+    full.onload = ()=>{ if(!state.designChosen && !state.uploadedDesign){
+      state.design = full; state.designName = 'engraving';
+      document.querySelectorAll('.d').forEach(d=>d.classList.toggle('on', d.dataset.k === 'engraving'));
+      if(state.photo){ autoPlace(); } else { render(); }
+    } };
+  }
 }
 const bodiesEl = document.getElementById('bodies');
 for(const b of BODIES){
