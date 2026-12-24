@@ -266,6 +266,73 @@ function buildMask(){
       }
       mc.putImageData(img,0,0);
     }catch(e){}
+    // the segmenter labels a dark laptop edge as skin. A limb is one colour and one
+    // connected region, so classify on chroma and keep the component the arm is in.
+    try{
+      const pcm = document.createElement('canvas'); pcm.width=m.width; pcm.height=m.height;
+      const pctx = pcm.getContext('2d'); pctx.drawImage(state.photo,0,0,m.width,m.height);
+      const pd = pctx.getImageData(0,0,m.width,m.height).data;
+      const im2 = mc.getImageData(0,0,m.width,m.height), dd2 = im2.data;
+      const W2 = m.width, H2 = m.height;
+      const crs = [], cbs = [];
+      for(let i=0;i<dd2.length;i+=4){ if(dd2[i+3]>120){
+        const r=pd[i], g=pd[i+1], b=pd[i+2];
+        crs.push(0.5*r - 0.4187*g - 0.0813*b + 128);
+        cbs.push(-0.1687*r - 0.3313*g + 0.5*b + 128); } }
+      if(crs.length > 500){
+        crs.sort((a,b)=>a-b); cbs.sort((a,b)=>a-b);
+        const mcr = crs[crs.length>>1], mcb = cbs[cbs.length>>1];
+        const keep = new Uint8Array(W2*H2);
+        for(let i=0,px=0;i<dd2.length;i+=4,px++){
+          if(dd2[i+3]<=120) continue;
+          const r=pd[i], g=pd[i+1], b=pd[i+2];
+          const cr = 0.5*r - 0.4187*g - 0.0813*b + 128;
+          const cb = -0.1687*r - 0.3313*g + 0.5*b + 128;
+          if(Math.abs(cr-mcr) <= 14 && Math.abs(cb-mcb) <= 14) keep[px]=1;
+        }
+        const seen = new Uint8Array(W2*H2), inComp = new Uint8Array(W2*H2);
+        const stack = new Int32Array(W2*H2);
+        let bestN = 0, bestSeed = -1;
+        for(let st=0; st<W2*H2; st++){
+          if(!keep[st] || seen[st]) continue;
+          let sp=0; stack[sp++]=st; seen[st]=1; let nComp=0; const comp=[];
+          while(sp){ const q=stack[--sp]; comp.push(q); nComp++;
+            const x=q%W2, y=(q-x)/W2;
+            if(x>0 && keep[q-1] && !seen[q-1]){ seen[q-1]=1; stack[sp++]=q-1; }
+            if(x<W2-1 && keep[q+1] && !seen[q+1]){ seen[q+1]=1; stack[sp++]=q+1; }
+            if(y>0 && keep[q-W2] && !seen[q-W2]){ seen[q-W2]=1; stack[sp++]=q-W2; }
+            if(y<H2-1 && keep[q+W2] && !seen[q+W2]){ seen[q+W2]=1; stack[sp++]=q+W2; }
+          }
+          if(nComp > bestN){ bestN = nComp; bestSeed = st; for(const q of comp) inComp[q]=1; }
+        }
+        let changed = 0;
+        if(bestSeed >= 0){
+          for(let px=0;px<W2*H2;px++){ if(dd2[px*4+3]>120 && !inComp[px]){ dd2[px*4+3]=0; changed++; } }
+          mc.putImageData(im2,0,0);
+        }
+        window.__maskFilter = {medianCr:Math.round(mcr), medianCb:Math.round(mcb), changed, compPx:bestN};
+      }
+    }catch(e){}
+
+    // pinholes from hair and shadow make the mask a sieve, which wrecks both the
+    // distance transform and the clip. Anything the outside cannot reach is inside.
+    try{
+      const im3 = mc.getImageData(0,0,m.width,m.height), d3 = im3.data;
+      const W3 = m.width, H3 = m.height;
+      const outside = new Uint8Array(W3*H3);
+      const st3 = new Int32Array(W3*H3);
+      let sp3 = 0;
+      const push3 = (x,y) => { const i=y*W3+x; if(!outside[i] && d3[i*4+3] <= 120){ outside[i]=1; st3[sp3++]=i; } };
+      for(let x=0;x<W3;x++){ push3(x,0); push3(x,H3-1); }
+      for(let y=0;y<H3;y++){ push3(0,y); push3(W3-1,y); }
+      while(sp3){ const q=st3[--sp3]; const x=q%W3, y=(q-x)/W3;
+        if(x>0) push3(x-1,y); if(x<W3-1) push3(x+1,y); if(y>0) push3(x,y-1); if(y<H3-1) push3(x,y+1); }
+      let filled = 0;
+      for(let i=0;i<W3*H3;i++){ if(!outside[i] && d3[i*4+3] <= 120){ d3[i*4+3]=255; filled++; } }
+      if(filled) mc.putImageData(im3,0,0);
+      window.__holeFill = filled;
+    }catch(e){}
+
     // hair mask, so hair can be drawn back over the ink
     const hair = document.createElement('canvas'); hair.width = m.width; hair.height = m.height;
     const hc = hair.getContext('2d'); const hd = hc.createImageData(m.width, m.height);
@@ -283,6 +350,7 @@ function buildMask(){
     const sc2 = soft.getContext('2d'); sc2.filter='blur('+(6*dpr)+'px)'; sc2.drawImage(m,0,0);
     state.maskSoft = soft;
     state.maskCanvas = m;
+    state.maskStamp = (state.maskStamp || 0) + 1;   // invalidates the distance-transform cache
     state.skinRatio = skin/(m.width*m.height);
     state.maskOk = state.skinRatio > 0.02;
 
@@ -545,6 +613,37 @@ function limbWidthAt(){
   while(r<420 && inside(r+1)) r++;
   return [l, r];
 }
+
+// distance transform of the limb mask: the local width at the piece is twice the
+// inscribed radius at the design's own position, not at the edge of the frame
+let dtKey = '', dtBuf = null;
+function buildDT(){
+  const m = state.maskCanvas; if(!m) return null;
+  const key = m.width+'x'+m.height+'|'+(state.maskStamp||'');
+  if(dtBuf && dtKey === key) return dtBuf;
+  const W2=m.width, H2=m.height;
+  const md = m.getContext('2d').getImageData(0,0,W2,H2).data;
+  const d = new Float32Array(W2*H2);
+  const BIG = 1e6;
+  for(let i=0,p=3;i<W2*H2;i++,p+=4) d[i] = md[p] > 120 ? BIG : 0;
+  const A=1, B=Math.SQRT2;
+  for(let y=0;y<H2;y++){ const row=y*W2;
+    for(let x=0;x<W2;x++){ const i=row+x; if(d[i]===0) continue; let v=d[i];
+      if(x>0) v=Math.min(v, d[i-1]+A);
+      if(y>0) v=Math.min(v, d[i-W2]+A);
+      if(x>0 && y>0) v=Math.min(v, d[i-W2-1]+B);
+      if(x<W2-1 && y>0) v=Math.min(v, d[i-W2+1]+B);
+      d[i]=v; } }
+  for(let y=H2-1;y>=0;y--){ const row=y*W2;
+    for(let x=W2-1;x>=0;x--){ const i=row+x; if(d[i]===0) continue; let v=d[i];
+      if(x<W2-1) v=Math.min(v, d[i+1]+A);
+      if(y<H2-1) v=Math.min(v, d[i+W2]+A);
+      if(x<W2-1 && y<H2-1) v=Math.min(v, d[i+W2+1]+B);
+      if(x>0 && y<H2-1) v=Math.min(v, d[i+W2-1]+B);
+      d[i]=v; } }
+  dtBuf = d; dtKey = key; window.__buildDT = buildDT; window.__dtProbe = () => { let mx=0; for(let i=0;i<d.length;i++) if(d[i]>mx && d[i]<1e5) mx=d[i]; return {max:Math.round(mx), at390_506:Math.round(d[506*W2+390]||0)}; }; return d;
+}
+
 // keep the ink on the limb: shrink until the tattoo's own box sits inside the skin,
 // then nudge it back over the middle of the limb
 function insideSkin(xCss, yCss){
@@ -569,7 +668,7 @@ function fitToLimb(){
   if(!state.calibrated && !state.ppcmLocked && width > 20){ state.ppcm = width/9.0; state.ppcmLocked = true; }
   state.w = designSizePx();
   let cw0 = (b.x1-b.x0)*state.w;
-  const maxW = Math.min(width*0.72, width-6);
+  const maxW = Math.min(width*0.86, width-6);
   if(cw0 > maxW && cw0 > 4){ const k = maxW/cw0; state.w *= k; }
   // how much of the ink actually lands on skin, sampled through the design's own alpha
   const ratio = () => {
@@ -795,11 +894,27 @@ function autoPlace(){
     const mq=q=>midPE.length ? midPE[Math.min(midPE.length-1, Math.max(0, Math.round(q*(midPE.length-1))))] : 0;
     const widthPx = Math.max(20, Math.max(areaCss/length, mq(0.98)-mq(0.02)));
     const limbCm = 9.0;
-    const ppcm = Math.max(3, widthPx/limbCm);
-    state.ppcm = ppcm;
+    let ppcm = Math.max(3, widthPx/limbCm);
     state.x = mx + ca*ac;
     state.y = my + sa*ac;
     state.rot = Math.round(th*180/Math.PI - 90);   // design width across the limb, body along it
+    // the width where the piece sits, by construction: twice the inscribed radius there
+    let widthCss = widthPx;
+    const dt = buildDT();
+    if(dt){ const xi=Math.round(state.x*dpr), yi=Math.round(state.y*dpr);
+      if(xi>=0 && yi>=0 && xi<m.width && yi<m.height){
+        // the mask has pinholes from hair and shadow, so take the widest clear radius
+        // in a small window around the piece rather than the value of one pixel
+        let rr = 0;
+        for(let oy=-14; oy<=14; oy+=2) for(let ox=-14; ox<=14; ox+=2){
+          const X=xi+ox, Y=yi+oy;
+          if(X<0||Y<0||X>=m.width||Y>=m.height) continue;
+          const v = dt[Y*m.width+X]; if(v > rr && v < 1e5) rr = v;
+        }
+        if(rr > 0) widthCss = Math.max(20, 2*rr/dpr); } }
+    ppcm = Math.max(3, widthCss/limbCm);
+    state.ppcm = ppcm;
+    window.__limb = {widthCss: Math.round(widthCss), widthCm: +(widthCss/ppcm).toFixed(1), ppcm: +ppcm.toFixed(2), source: dt?'distance':'pca'};
     state.sizeCm = 11; state.reqCm = 11;
     state.w = designSizePx();
     state.curve = Math.min(0.62, curveForWidth(limbCm));
