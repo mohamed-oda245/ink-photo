@@ -46,6 +46,16 @@
   a.wa{display:block;text-align:center;text-decoration:none;background:var(--warm);color:#141216;
     font-weight:600;font-size:12px;letter-spacing:.06em;padding:12px;border-radius:8px;margin-top:12px}
   footer{padding:10px 16px 28px;font-size:10px;color:#55555e;line-height:1.7}
+  #overlay{position:absolute;left:10px;right:10px;bottom:10px;display:flex;gap:8px;align-items:center;z-index:3}
+  #overlay a{flex:1;text-align:center;text-decoration:none;background:var(--warm);color:#141216;font-weight:700;
+    font-size:13px;letter-spacing:.04em;padding:14px;border-radius:10px}
+  #overlay button{background:rgba(12,12,14,.82);color:#f2efe9;border:1px solid #3a3a42;border-radius:10px;
+    padding:14px 13px;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+  .sugg{display:flex;gap:6px;overflow-x:auto;margin:2px 0 8px}
+  .sugg button{flex:0 0 auto;font-size:11px;letter-spacing:.04em;background:#141418;color:#cfcac2;
+    border:1px solid var(--line);border-radius:999px;padding:8px 11px}
+  .sugg button b{color:var(--warm);font-weight:600}
+  #fine{display:none}
   .cal{position:fixed;left:0;right:0;top:0;background:var(--warm);color:#141216;font-size:11px;
     text-align:center;padding:8px;display:none;z-index:9}
 </style>
@@ -60,26 +70,32 @@
 <div id="stage">
   <canvas id="c"></canvas>
   <div class="badge" id="maskBadge">skin mask on</div>
-  <div class="hint" id="hint">Drag the design. Corner to resize, top handle to rotate.</div>
+  <div class="hint" id="hint">Already on the arm. Drag to move, corner to resize.</div>
+  <div id="overlay">
+    <a id="bookTop" href="#" target="_blank" rel="noopener">Book this placement</a>
+    <button id="fineBtn">Fine-tune</button>
+  </div>
 </div>
 
 <div id="panel">
   <div class="row"><div class="lbl">Design</div><div class="designs" id="designs"></div>
     <button class="btn" id="upDesign">Upload</button></div>
+  <div class="sugg" id="sugg"></div>
   <div class="row"><div class="lbl">Body</div><div class="bodies" id="bodies"></div>
     <button class="btn" id="upPhoto">Your photo</button></div>
+  <div id="fine">
   <div class="row"><div class="lbl">Size</div><input class="slider" id="size" type="range" min="2" max="40" step="0.5" value="12"><div class="val" id="sizeVal">12 cm</div></div>
   <div class="row"><div class="lbl">Curve</div><input class="slider" id="curve" type="range" min="0" max="100" step="1" value="35"><div class="val" id="curveVal">35%</div></div>
   <div class="row"><div class="lbl">Rotate</div><input class="slider" id="rot" type="range" min="-180" max="180" step="1" value="0"><div class="val" id="rotVal">0°</div></div>
   <div class="row"><div class="lbl">Ink</div>
     <button class="btn on" id="fresh">Fresh</button><button class="btn" id="healed">Healed</button>
     <button class="btn" id="calibrate">Set real size</button></div>
-  <div class="row"><div class="lbl">Studio</div><input type="text" id="studio" placeholder="Studio name" value="YOUR STUDIO"></div>
+  <div class="row" id="studioRow"><div class="lbl">Studio</div><input type="text" id="studio" placeholder="Studio name" value="YOUR STUDIO"></div>
   <div class="split">
     <input type="url" id="wa" placeholder="WhatsApp link, e.g. https://wa.me/201234567890">
     <button class="btn primary" id="save">Save preview</button>
   </div>
-  <a class="wa" id="book" href="#" target="_blank" rel="noopener">Book this placement on WhatsApp</a>
+  </div>
   <div class="note" id="status">Loading the skin model…</div>
 </div>
 
@@ -89,9 +105,10 @@
 <input class="file" type="file" id="designFile" accept="image/*">
 <input class="file" type="file" id="photoFile" accept="image/*">
 <script type="module">
-import { FilesetResolver, ImageSegmenter } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import { FilesetResolver, ImageSegmenter, PoseLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
 const MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
+const POSE_MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const stage = document.getElementById('stage');
 const statusEl = document.getElementById('status'), hintEl = document.getElementById('hint');
@@ -175,7 +192,7 @@ const ORDER = ['moth','rose','dagger','orb','snake','script'];
 for (const k of ORDER) DES[k] = makeDesign(DES[k]);
 
 // ---------- segmentation ----------
-let segmenter = null;
+let segmenter = null, poseModel = null;
 async function initSeg(){
   try{
     const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
@@ -183,8 +200,14 @@ async function initSeg(){
       baseOptions: { modelAssetPath: MODEL, delegate: "CPU" },
       runningMode: "IMAGE", outputCategoryMask: true, outputConfidenceMasks: false
     });
-    statusEl.textContent = "Skin model ready. Pick a body or upload your photo.";
-    if (state.photo) buildMask();
+    try{
+      poseModel = await PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: POSE_MODEL, delegate: "CPU" },
+        runningMode: "IMAGE", numPoses: 1
+      });
+    }catch(e){ poseModel = null; }
+    statusEl.textContent = "";
+    if (state.photo) { buildMask(); autoPlace(); }
   }catch(e){
     statusEl.textContent = "Skin model could not load, so ink is shown without the skin mask. Everything else works.";
   }
@@ -209,6 +232,11 @@ function buildMask(){
       }
     }
     mc.putImageData(out,0,0);
+    // dilate 3 CSS px so the mask reaches the true silhouette, not just the lit centre
+    const tmp = document.createElement('canvas'); tmp.width=m.width; tmp.height=m.height;
+    const tc = tmp.getContext('2d'); tc.drawImage(m,0,0);
+    const r = 3*dpr;
+    for(const [ox,oy] of [[-r,0],[r,0],[0,-r],[0,r],[-r,-r],[r,r],[-r,r],[r,-r]]) mc.drawImage(tmp,ox,oy);
     state.maskCanvas = m;
     state.skinRatio = skin/(m.width*m.height);
     state.maskOk = state.skinRatio > 0.02;
@@ -279,6 +307,10 @@ function render(){
   layer.width = cv.width; layer.height = cv.height;
   const lc = layer.getContext('2d'); lc.setTransform(dpr,0,0,dpr,0,0);
   lc.translate(state.x, state.y); lc.rotate(state.rot*Math.PI/180);
+  // ink diffusion: a soft wider pass under the crisp one, so the edge is not a marker line
+  lc.globalAlpha = 0.5; lc.filter = 'blur(' + Math.max(1.6, dw*0.022) + 'px)';
+  lc.drawImage(warped, -dw/2*1.04, -dh/2*1.04, dw*1.04, dh*1.04);
+  lc.globalAlpha = 1; lc.filter = 'none';
   lc.drawImage(warped, -dw/2, -dh/2, dw, dh);
   if(state.maskOk && state.maskCanvas){
     lc.setTransform(1,0,0,1,0,0);
@@ -292,7 +324,7 @@ function render(){
   ctx.filter = inkFilter();
   ctx.drawImage(layer,0,0,W,H);
   ctx.restore();
-  if(!window.__exporting) drawHandles(dw,dh);
+  if(!window.__exporting && touched) drawHandles(dw,dh);
 }
 function drawHandles(dw,dh){
   ctx.save();
@@ -310,6 +342,154 @@ function drawHandles(dw,dh){
   ctx.restore();
 }
 
+// ---------- automatic placement ----------
+// Landmark indices from MediaPipe Pose.
+const LM = { ls:11, rs:12, le:13, re:14, lw:15, rw:16, lh:23, rh:24, lk:25, rk:26, la:27, ra:28 };
+// real-world segment lengths in cm, adult average
+const SEGS = [
+  { id:'forearm',  a:'le', b:'lw', cm:26, width:0.36, label:'Forearm' },
+  { id:'upperarm', a:'ls', b:'le', cm:30, width:0.36, label:'Upper arm' },
+  { id:'thigh',    a:'lh', b:'lk', cm:42, width:0.40, label:'Thigh' },
+  { id:'calf',     a:'lk', b:'la', cm:40, width:0.34, label:'Calf' },
+  { id:'torso',    a:'ls', b:'lh', cm:52, width:0.60, label:'Back and ribs' }
+];
+let lastAuto = null;
+
+function norm(pt){ return { x: pt.x*(cv.width/dpr), y: pt.y*(cv.height/dpr), v: pt.visibility ?? 1 }; }
+
+function poseSegments(){
+  if(!poseModel || !state.photo) return null;
+  let res;
+  try { res = poseModel.detect(state.photo); } catch(e){ return null; }
+  if(!res || !res.landmarks || !res.landmarks.length) return null;
+  const L = res.landmarks[0];
+  const W = cv.width/dpr, H = cv.height/dpr, diag = Math.hypot(W,H);
+  const out = [];
+  for(const side of ['l','r']){
+    for(const sg of SEGS){
+      const A = L[LM[sg.a === 'ls' && side === 'r' ? 'rs' : sg.a === 'le' && side === 'r' ? 're' : sg.a === 'lw' && side === 'r' ? 'rw' : sg.a === 'lh' && side === 'r' ? 'rh' : sg.a === 'lk' && side === 'r' ? 'rk' : sg.a === 'la' && side === 'r' ? 'ra' : sg.a]];
+      const B = L[LM[sg.b === 'ls' && side === 'r' ? 'rs' : sg.b === 'le' && side === 'r' ? 're' : sg.b === 'lw' && side === 'r' ? 'rw' : sg.b === 'lh' && side === 'r' ? 'rh' : sg.b === 'lk' && side === 'r' ? 'rk' : sg.b === 'la' && side === 'r' ? 'ra' : sg.b]];
+      if(!A || !B) continue;
+      const p = norm(A), q = norm(B);
+      const vis = Math.min(p.v, q.v);
+      const len = Math.hypot(q.x-p.x, q.y-p.y);
+      const mid = { x:(p.x+q.x)/2, y:(p.y+q.y)/2 };
+      const centrePull = 1 - Math.min(1, Math.hypot(mid.x-W/2, mid.y-H/2)/(diag*0.55));
+      const inFrame = p.x>-0.1 && p.x<W*1.1 && q.x>-0.1 && q.x<W*1.1;
+      const score = vis * (len/diag) * (0.45 + 0.55*centrePull) * (inFrame?1:0.25);
+      out.push({ ...sg, side, p, q, len, mid, vis, score });
+    }
+  }
+  out.sort((a,b)=>b.score-a.score);
+  return out;
+}
+
+function curveForWidth(widthCm){
+  // a 9 cm forearm wraps a lot; a 30 cm back almost not at all
+  const c = 1.06 - widthCm/26;
+  return Math.max(0.08, Math.min(0.82, c));
+}
+
+function autoPlace(){
+  if(!state.photo || !state.design) return;
+  const W = cv.width/dpr, H = cv.height/dpr;
+  const segs = poseSegments();
+  if(segs && segs.length && segs[0].score > 0.035){
+    const s0 = segs[0];
+    const ppcm = s0.len / s0.cm;
+    state.ppcm = ppcm;
+    const t = 0.55;
+    state.x = s0.p.x + (s0.q.x - s0.p.x)*t;
+    state.y = s0.p.y + (s0.q.y - s0.p.y)*t;
+    const ang = Math.atan2(s0.q.y - s0.p.y, s0.q.x - s0.p.x)*180/Math.PI;
+    state.rot = Math.round(ang + 90);
+    const heightCm = Math.max(6, Math.min(24, s0.cm * 0.5));
+    state.sizeCm = Math.round(heightCm*10)/10;
+    const asp = state.design.height/state.design.width;    // >1 = tall
+    state.w = (heightCm/asp) * ppcm;                        // w is design width in px
+    state.curve = curveForWidth(s0.width * s0.cm);
+    lastAuto = { seg: s0.label, ppcm: Math.round(ppcm*10)/10, cm: state.sizeCm, source:'pose' };
+  } else if(state.maskOk){
+    const m = state.maskCanvas; if(!m) return;
+    const d = m.getContext('2d').getImageData(0,0,m.width,m.height).data;
+    const X=[], Y=[]; const step = 3;
+    for(let y=0;y<m.height;y+=step) for(let x=0;x<m.width;x+=step){
+      if(d[(y*m.width+x)*4+3] > 128){ X.push(x/dpr); Y.push(y/dpr); }
+    }
+    const n = X.length;
+    if(n < 80) return;
+    let sx=0, sy=0; for(let i=0;i<n;i++){ sx+=X[i]; sy+=Y[i]; }
+    const mx=sx/n, my=sy/n;
+    let cxx=0, cyy=0, cxy=0;
+    for(let i=0;i<n;i++){ const dx=X[i]-mx, dy=Y[i]-my; cxx+=dx*dx; cyy+=dy*dy; cxy+=dx*dy; }
+    cxx/=n; cyy/=n; cxy/=n;
+    const th = 0.5*Math.atan2(2*cxy, cxx-cyy);
+    const ca=Math.cos(th), sa=Math.sin(th);
+    const AL=[], PE=[];
+    for(let i=0;i<n;i++){ const dx=X[i]-mx, dy=Y[i]-my; AL.push(dx*ca+dy*sa); PE.push(-dx*sa+dy*ca); }
+    const sorted=[...AL].sort((a,b)=>a-b);
+    const pct=q=>sorted[Math.min(n-1, Math.max(0, Math.round(q*(n-1))))];
+    const a0=pct(0.04), a1=pct(0.96), length=Math.max(1, a1-a0);
+    // pick the bin whose width is typical for the limb, not the widest (that is the hand)
+    const NB = 16, binPts = Array.from({length:NB}, ()=>[]);
+    for(let i=0;i<n;i++){
+      const t = (AL[i]-a0)/length;
+      if(t<0.10||t>0.90) continue;
+      binPts[Math.min(NB-1, Math.floor((t-0.10)/0.8*NB))].push(PE[i]);
+    }
+    const binW = binPts.map(arr=>{
+      if(arr.length < 12) return null;
+      arr.sort((x,y)=>x-y);
+      return arr[Math.floor(arr.length*0.95)] - arr[Math.floor(arr.length*0.05)];
+    });
+    const valid = binW.filter(w=>w!==null).sort((x,y)=>x-y);
+    const medW = valid.length ? valid[Math.floor(valid.length/2)] : 60;
+    let best = -1, bestDist = 1e9;
+    for(let i=0;i<NB;i++){
+      const w = binW[i]; if(w===null) continue;
+      if(w < medW*0.72 || w > medW*1.18) continue;        // skip the hand, the wrist, the elbow
+      const centreBias = Math.abs((i+0.5)/NB - 0.5);
+      const d = centreBias;
+      if(d < bestDist){ bestDist = d; best = i; }
+    }
+    if(best < 0) best = Math.floor(NB*0.5);
+    const ac = a0 + length*(0.10 + (best+0.5)/NB*0.8);
+    // local limb width: perpendicular spread of the points near the placement
+    const band = [];
+    for(let i=0;i<n;i++) if(Math.abs(AL[i]-ac) < length*0.10) band.push(PE[i]);
+    band.sort((a,b)=>a-b);
+    const bq=q=>band.length ? band[Math.min(band.length-1, Math.max(0, Math.round(q*(band.length-1))))] : 0;
+    const areaCss = n * Math.pow(step/dpr, 2);
+    const midPE = [];
+    for(let i=0;i<n;i++) if(Math.abs(AL[i]-ac) < length*0.25) midPE.push(PE[i]);
+    midPE.sort((a,b)=>a-b);
+    const mq=q=>midPE.length ? midPE[Math.min(midPE.length-1, Math.max(0, Math.round(q*(midPE.length-1))))] : 0;
+    const widthPx = Math.max(20, Math.max(areaCss/length, mq(0.98)-mq(0.02)));
+    const limbCm = 9.0;
+    const ppcm = Math.max(3, widthPx/limbCm);
+    state.ppcm = ppcm;
+    state.x = mx + ca*ac;
+    state.y = my + sa*ac;
+    state.rot = Math.round(th*180/Math.PI - 90);
+    const heightCm = 11;
+    state.sizeCm = heightCm;
+    state.w = (heightCm/(state.design.height/state.design.width))*ppcm;
+    state.curve = Math.min(0.62, curveForWidth(limbCm));
+    lastAuto = { seg:'skin outline', ppcm: Math.round(ppcm*10)/10, cm: heightCm, source:'mask' };
+    window.__dbgMask = { n, length: Math.round(length), widthPx: Math.round(widthPx), th: Math.round(th*180/Math.PI) };
+  }
+  document.getElementById('size').value = Math.min(40, Math.max(2, state.sizeCm));
+  document.getElementById('rot').value = Math.max(-180, Math.min(180, state.rot));
+  document.getElementById('curve').value = Math.round(state.curve*100);
+  syncLabels(); render(); updateStatus();
+}
+
+function updateStatus(){
+  if(!lastAuto){ statusEl.textContent = ""; return; }
+  statusEl.textContent = "Placed on the " + lastAuto.seg.toLowerCase() + " automatically, "
+    + lastAuto.cm.toFixed(0) + " cm, sized from the limb (" + lastAuto.ppcm + " px per cm). Move it if you want.";
+}
+
 // ---------- photos ----------
 function loadImage(src){ return new Promise((res,rej)=>{ const i=new Image(); i.crossOrigin='anonymous';
   i.onload=()=>res(i); i.onerror=rej; i.src=src; }); }
@@ -320,19 +500,14 @@ async function setPhoto(src, name){
   state.x = cv.width/dpr*0.5; state.y = cv.height/dpr*0.5;
   state.w = designSizePx();
   state.maskCanvas = null; state.maskOk = false; badge.style.display='none';
-  render(); buildMask();
+  render(); buildMask(); setTimeout(autoPlace, 60);
 }
 const BODIES = [
   { id:'forearm', label:'Forearm', src:'body-forearm.jpg', x:0.44, y:0.47, cm:11, rot:-22, curve:0.55 },
   { id:'upperarm', label:'Upper arm', src:'body-upperarm.jpg', x:0.55, y:0.42, cm:13, rot:-8, curve:0.6 }
 ];
 async function useBody(b){
-  await setPhoto(b.src, b.label);
-  state.sizeCm = b.cm; document.getElementById('size').value = b.cm;
-  state.rot = b.rot; document.getElementById('rot').value = b.rot;
-  state.curve = b.curve; document.getElementById('curve').value = Math.round(b.curve*100);
-  state.x = cv.width/dpr*b.x; state.y = cv.height/dpr*b.y;
-  syncLabels(); render();
+  await setPhoto(b.src, b.label);   // setPhoto runs the automatic placement
 }
 // cm calibration assumes nothing until the user sets it; sample bodies carry a known scale
 // (each sample photo was framed so the limb is ~9.5 cm across at the design's row)
@@ -344,7 +519,8 @@ for(const k of ORDER){
   const b = document.createElement('button'); b.className='d'+(k===state.designName?' on':''); b.dataset.k=k;
   const im = document.createElement('img'); im.src = DES[k].src; im.alt = k; b.appendChild(im);
   b.onclick = ()=>{ state.design = DES[k]; state.designName = k;
-    document.querySelectorAll('.d').forEach(d=>d.classList.toggle('on', d.dataset.k===k)); render(); };
+    document.querySelectorAll('.d').forEach(d=>d.classList.toggle('on', d.dataset.k===k));
+    drawSuggestions(); autoPlace(); };
   designsEl.appendChild(b);
 }
 const bodiesEl = document.getElementById('bodies');
@@ -361,7 +537,8 @@ document.getElementById('designFile').onchange = e=>{
   const f = e.target.files[0]; if(!f) return;
   const url = URL.createObjectURL(f);
   loadImage(url).then(img=>{ state.design = img; state.designName='upload';
-    document.querySelectorAll('.d').forEach(d=>d.classList.remove('on')); render(); });
+    document.querySelectorAll('.d').forEach(d=>d.classList.remove('on'));
+    drawSuggestions(); autoPlace(); });
 };
 document.getElementById('photoFile').onchange = e=>{
   const f = e.target.files[0]; if(!f) return;
@@ -370,8 +547,56 @@ document.getElementById('photoFile').onchange = e=>{
     "Photo loaded. Use Set real size and tap two corners of a bank card so the tattoo is the right size."; });
 };
 
+// ---------- placement suggestions by design shape ----------
+function suggestFor(img){
+  const asp = img.height/img.width;              // >1 tall, <1 wide
+  if(asp > 1.25) return [['forearm','Forearm'],['calf','Calf'],['upperarm','Upper arm']];
+  if(asp < 0.85) return [['torso','Back'],['upperarm','Shoulder'],['thigh','Thigh']];
+  return [['upperarm','Upper arm'],['forearm','Forearm'],['thigh','Thigh']];
+}
+function drawSuggestions(){
+  const el = document.getElementById('sugg'); el.innerHTML = '';
+  if(!state.design) return;
+  const list = suggestFor(state.design);
+  const head = document.createElement('button');
+  head.disabled = true; head.style.borderColor='transparent'; head.style.color='#6f6f78';
+  head.innerHTML = 'Suits this shape:';
+  el.appendChild(head);
+  for(const [id,label] of list){
+    const b = document.createElement('button');
+    b.innerHTML = '<b>' + label + '</b>';
+    b.onclick = ()=> placeOnSegment(id);
+    el.appendChild(b);
+  }
+}
+function placeOnSegment(id){
+  const segs = poseSegments();
+  if(segs && segs.length){
+    const pick = segs.find(x=>x.id===id) || segs[0];
+    applySegment(pick);
+    syncLabels(); render(); updateStatus();
+  } else { autoPlace(); }
+}
+function applySegment(s0){
+  const ppcm = s0.len / s0.cm;
+  state.ppcm = ppcm;
+  const t = 0.55;
+  state.x = s0.p.x + (s0.q.x - s0.p.x)*t;
+  state.y = s0.p.y + (s0.q.y - s0.p.y)*t;
+  state.rot = Math.round(Math.atan2(s0.q.y-s0.p.y, s0.q.x-s0.p.x)*180/Math.PI + 90);
+  const heightCm = Math.max(6, Math.min(24, s0.cm * 0.5));
+  state.sizeCm = Math.round(heightCm*10)/10;
+  state.w = (heightCm/(state.design.height/state.design.width))*ppcm;
+  state.curve = curveForWidth(s0.width * s0.cm);
+  lastAuto = { seg: s0.label, ppcm: Math.round(ppcm*10)/10, cm: state.sizeCm, source:'pose' };
+  document.getElementById('size').value = Math.min(40, Math.max(2, state.sizeCm));
+  document.getElementById('rot').value = Math.max(-180, Math.min(180, state.rot));
+  document.getElementById('curve').value = Math.round(state.curve*100);
+}
+
 // ---------- pointer: drag, resize, rotate ----------
 let drag = null;
+let touched = false;
 function pos(e){ const r = cv.getBoundingClientRect(); return { x:(e.clientX-r.left), y:(e.clientY-r.top) }; }
 function hitHandle(p, dw, dh){
   const a = -state.rot*Math.PI/180;
@@ -384,6 +609,7 @@ function hitHandle(p, dw, dh){
   return null;
 }
 cv.addEventListener('pointerdown', e=>{
+  touched = true;
   cv.setPointerCapture(e.pointerId);
   const p = pos(e);
   if(state.calibrating){ state.calPts.push(p); if(state.calPts.length===2) finishCal(); return; }
@@ -439,13 +665,20 @@ document.getElementById('size').oninput = e=>{ state.sizeCm = parseFloat(e.targe
   if(state.ppcm>0) state.w = state.sizeCm*state.ppcm; syncLabels(); render(); };
 document.getElementById('curve').oninput = e=>{ state.curve = parseFloat(e.target.value)/100; syncLabels(); render(); };
 document.getElementById('rot').oninput = e=>{ state.rot = parseFloat(e.target.value); syncLabels(); render(); };
+document.getElementById('fineBtn').onclick = ()=>{
+  const f = document.getElementById('fine');
+  const open = f.style.display !== 'block';
+  f.style.display = open ? 'block' : 'none';
+  document.getElementById('fineBtn').textContent = open ? 'Hide' : 'Fine-tune';
+  document.getElementById('studioRow').style.display = open ? 'flex' : 'none';
+};
 const freshBtn = document.getElementById('fresh'), healedBtn = document.getElementById('healed');
 freshBtn.onclick = ()=>{ state.mode='fresh'; freshBtn.classList.add('on'); healedBtn.classList.remove('on'); render(); };
 healedBtn.onclick = ()=>{ state.mode='healed'; healedBtn.classList.add('on'); freshBtn.classList.remove('on'); render(); };
 document.getElementById('studio').oninput = e=>{ state.studio = e.target.value || 'YOUR STUDIO';
   document.getElementById('studioName').textContent = state.studio.toUpperCase(); };
 document.getElementById('wa').oninput = e=>{ state.wa = e.target.value.trim();
-  const a = document.getElementById('book'); a.href = state.wa || '#'; };
+  document.getElementById('bookTop').href = state.wa || '#'; };
 document.getElementById('save').onclick = ()=>{
   window.__exporting = true; render();
   const a = document.createElement('a');
@@ -462,9 +695,8 @@ state.design = DES[state.designName];
 syncLabels();
 await useBody(BODIES[0]);
 document.querySelector('.b').classList.add('on');
-state.ppcm = sampleScale(BODIES[0])*cv.width/dpr/1200;
-state.w = state.sizeCm*state.ppcm;
-render();
+drawSuggestions();
+document.getElementById('studioRow').style.display='none';
 initSeg();
 window.__ready = true;
 </script>
