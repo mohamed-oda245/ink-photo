@@ -475,7 +475,7 @@ function compositeInk(layerCanvas){
   // a one-pixel blur of the design gives both the softened shape and the
   // boundary band that ink diffuses into skin through
   const blurC = document.createElement('canvas'); blurC.width=W; blurC.height=H;
-  const bc = blurC.getContext('2d'); bc.filter = 'blur(0.25px)'; bc.drawImage(layerCanvas,0,0);
+  const bc = blurC.getContext('2d'); bc.filter = 'blur(1px)'; bc.drawImage(layerCanvas,0,0);
   const BA = bc.getImageData(0,0,W,H).data;
   const sk = cv.width+'x'+cv.height+'|'+state.photo.src.slice(-20)+'|'+Math.round(state.x)+','+Math.round(state.y)+','+Math.round(state.w)+','+Math.round(state.rot);
   if(skinKey !== sk || !skinMedian){ const sm = sampleSkinAndStats(A,W,H);
