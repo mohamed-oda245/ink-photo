@@ -484,13 +484,13 @@ function compositeInk(layerCanvas){
   const sa = skinMedian || {r:170,g:135,b:115};
   const out = ctx.createImageData(W,H);
   const O = out.data;
-  const strength = state.mode === 'fresh' ? 0.96 : 0.93;   // healed sits much lighter
+  const strength = state.mode === 'fresh' ? 1.0 : 0.97;   // healed sits much lighter
   for(let i=0,p=0;i<W*H;i++,p+=4){
     let a = A[p+3]/255;
     const ab = BA[p+3]/255;                       // the stroke a pixel wider than the design
     if(a <= 0.002 && ab <= 0.002){ O[p]=P[p]; O[p+1]=P[p+1]; O[p+2]=P[p+2]; O[p+3]=255; continue; }
     const band = 4*ab*(1-ab);                     // 1 at the boundary, 0 inside and out
-    a = 0.86*a + 0.14*ab;                         // softened by a hair, never crisper than skin
+    a = 0.97*a + 0.03*ab;   // no dilation: it thickened every tone step                         // softened by a hair, never crisper than skin
     // fade toward the limb silhouette instead of a binary cut
     if(softBuf && !window.__dbgNoSoft){ const m = softBuf[p+3]/255; a *= Math.min(1, m/0.55); }
     // needle irregularity: the edge is not a printed line
@@ -508,7 +508,7 @@ function compositeInk(layerCanvas){
     const dens = 0.78 + 0.36*(1 - (a > 0.15 ? dL : 0.5));
     // slow blotching: a healed piece is never one even density edge to edge
     const blotch = 0.96 + 0.08*jitter(((((i/W)|0)>>4)*977 + (((i%W)|0)>>4))*7);
-    const d = Math.min(0.93, Math.pow(a,0.70) * strength * shade * mott * dens * blotch);
+    const d = Math.min(0.96, a * strength * shade * mott * dens * blotch);
     // ink is a darkened, slightly desaturated version of the skin it sits in
     const ir = sa.r*0.06 + 2, ig = sa.g*0.06 + 2, ib = sa.b*0.07 + 4;
     let r = P[p]*(1-d) + ir*d;
@@ -521,14 +521,14 @@ function compositeInk(layerCanvas){
     // arm hair drawn back over the ink at partial alpha
     if(hairBuf && !window.__dbgNoHair){
       const hm = hairBuf[p+3]/255;
-      if(hm > 0.35){ const k = Math.min(0.17, hm*0.20); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
+      if(hm > 0.70){ const k = Math.min(0.07, (hm-0.70)*0.24); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
     }
     // fine arm hair the segmenter cannot see: any thin dark structure in the photo
     // that sits below the local brightness is hair, a crease or a pore, and ink
     // never covers those
     if(!window.__dbgNoHair && Lb > 0.04){
       const strand = (Lb - L) / (0.12 * Lb);
-      if(strand > 0.45){ const k = Math.min(0.17, (strand - 0.45) * 0.55);
+      if(strand > 0.55){ const k = Math.min(0.07, (strand - 0.55) * 0.28);
         r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
     }
     // the outermost band of a stroke is not a printed edge: ink diffuses a fraction
@@ -933,7 +933,13 @@ function updateStatus(){
     ? 'measured against a bank card'
     : 'estimated from an assumed 9 cm forearm, tap Set real size to measure it';
   const cm = (state.sizeCm || lastAuto.cm).toFixed(1).replace('.0','');
-  statusEl.textContent = "On " + where + " at " + cm + " cm, " + how + ".";
+  let dim = '';
+  try{ const cp = contentPx(); if(state.ppcm > 0 && cp){
+    const longCm = Math.max(cp.w, cp.h)/state.ppcm, acrossCm = Math.min(cp.w, cp.h)/state.ppcm;
+    dim = ' long, ' + acrossCm.toFixed(1) + ' cm across';
+    if(Math.abs(longCm - (state.sizeCm||0)) > 0.3) dim = '';
+  } }catch(e){}
+  statusEl.textContent = "On " + where + " at " + cm + " cm" + dim + ", " + how + ".";
   selfCheck();
 }
 
@@ -1008,7 +1014,7 @@ for(const k of ORDER){
 }
 // real artwork, credited on the page: a studio judges the drawing as hard as the app
 const ART = [
-  { k:'engraving', src:'design-engraving-v3.png', label:'Rose engraving', defaultCm:11,
+  { k:'engraving', src:'design-engraving-v5.png', label:'Rose engraving', defaultCm:11,
     credit:'Redouté, Rosa gallica regalis · public domain (Wikimedia Commons)' },
   { k:'rose', src:'design-rose.png', label:'Rose line art',
     credit:'generated for this demo, free to use' }
