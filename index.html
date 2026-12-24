@@ -490,7 +490,7 @@ function compositeInk(layerCanvas){
     const ab = BA[p+3]/255;                       // the stroke a pixel wider than the design
     if(a <= 0.002 && ab <= 0.002){ O[p]=P[p]; O[p+1]=P[p+1]; O[p+2]=P[p+2]; O[p+3]=255; continue; }
     const band = 4*ab*(1-ab);                     // 1 at the boundary, 0 inside and out
-    a = a;   // no dilation at all: the design is drawn at its own size                         // softened by a hair, never crisper than skin
+    a = 0.93*a + 0.07*ab;   // 7 percent widening: the boundary sits in the skin, not on it
     // fade toward the limb silhouette instead of a binary cut
     if(softBuf && !window.__dbgNoSoft){ const m = softBuf[p+3]/255; a *= Math.min(1, m/0.55); }
     // needle irregularity: the edge is not a printed line
