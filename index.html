@@ -475,7 +475,7 @@ function compositeInk(layerCanvas){
   // a one-pixel blur of the design gives both the softened shape and the
   // boundary band that ink diffuses into skin through
   const blurC = document.createElement('canvas'); blurC.width=W; blurC.height=H;
-  const bc = blurC.getContext('2d'); bc.filter = 'blur(0.4px)'; bc.drawImage(layerCanvas,0,0);
+  const bc = blurC.getContext('2d'); bc.filter = 'blur(0.25px)'; bc.drawImage(layerCanvas,0,0);
   const BA = bc.getImageData(0,0,W,H).data;
   const sk = cv.width+'x'+cv.height+'|'+state.photo.src.slice(-20)+'|'+Math.round(state.x)+','+Math.round(state.y)+','+Math.round(state.w)+','+Math.round(state.rot);
   if(skinKey !== sk || !skinMedian){ const sm = sampleSkinAndStats(A,W,H);
@@ -490,7 +490,7 @@ function compositeInk(layerCanvas){
     const ab = BA[p+3]/255;                       // the stroke a pixel wider than the design
     if(a <= 0.002 && ab <= 0.002){ O[p]=P[p]; O[p+1]=P[p+1]; O[p+2]=P[p+2]; O[p+3]=255; continue; }
     const band = 4*ab*(1-ab);                     // 1 at the boundary, 0 inside and out
-    a = 0.97*a + 0.03*ab;   // no dilation: it thickened every tone step                         // softened by a hair, never crisper than skin
+    a = a;   // no dilation at all: the design is drawn at its own size                         // softened by a hair, never crisper than skin
     // fade toward the limb silhouette instead of a binary cut
     if(softBuf && !window.__dbgNoSoft){ const m = softBuf[p+3]/255; a *= Math.min(1, m/0.55); }
     // needle irregularity: the edge is not a printed line
@@ -500,7 +500,7 @@ function compositeInk(layerCanvas){
     const L = lumBuf[i], Lb = lumBlur[i];
     const detail = L - Lb;
     // ink darkens with the photo's own light: shadows hold more, highlights lift
-    const shade = 0.42 + 1.05*(1 - Lb);
+    const shade = 0.55 + 1.05*(1 - Lb);
     const cell = (((i/W)|0)>>3)*W + (((i%W)|0)>>3);
     const mott = 0.97 + 0.06*jitter(cell*13);
     // density follows the needle work: a darker stroke took more passes, so it holds more ink
@@ -521,14 +521,14 @@ function compositeInk(layerCanvas){
     // arm hair drawn back over the ink at partial alpha
     if(hairBuf && !window.__dbgNoHair){
       const hm = hairBuf[p+3]/255;
-      if(hm > 0.70){ const k = Math.min(0.07, (hm-0.70)*0.24); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
+      if(hm > 0.70){ const k = Math.min(0.06, (hm-0.70)*0.20); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
     }
     // fine arm hair the segmenter cannot see: any thin dark structure in the photo
     // that sits below the local brightness is hair, a crease or a pore, and ink
     // never covers those
     if(!window.__dbgNoHair && Lb > 0.04){
       const strand = (Lb - L) / (0.12 * Lb);
-      if(strand > 0.55){ const k = Math.min(0.07, (strand - 0.55) * 0.28);
+      if(strand > 0.55){ const k = Math.min(0.06, (strand - 0.55) * 0.24);
         r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
     }
     // the outermost band of a stroke is not a printed edge: ink diffuses a fraction
@@ -911,7 +911,7 @@ function autoPlace(){
     state.ppcm = ppcm;
     window.__limb = {widthCss: Math.round(widthCss), widthCm: +(widthCss/ppcm).toFixed(1), ppcm: +ppcm.toFixed(2), source: dt?'distance':'pca'};
     { const li = document.getElementById('limbInfo');
-      if(li) li.textContent = 'Limb ' + (widthCss/ppcm).toFixed(1) + ' cm across at the piece, measured from your photo (' + Math.round(widthCss) + ' px). Scale still estimated until a card sets it.'; }
+      if(li) li.textContent = 'Limb assumed ' + (widthCss/ppcm).toFixed(1) + ' cm across at the piece (' + Math.round(widthCss) + ' px). Both dimensions inherit that assumption; put a bank card in the photo to make it measured.'; }
     state.sizeCm = 11; state.reqCm = 11;
     state.w = designSizePx();
     state.curve = Math.min(0.62, curveForWidth(limbCm));
@@ -1013,7 +1013,7 @@ for(const k of ORDER){
 }
 // real artwork, credited on the page: a studio judges the drawing as hard as the app
 const ART = [
-  { k:'engraving', src:'design-engraving-v5.png', label:'Rose engraving', defaultCm:11,
+  { k:'engraving', src:'design-engraving-v6.png', label:'Rose engraving', defaultCm:11,
     credit:'Redouté, Rosa gallica regalis · public domain (Wikimedia Commons)' },
   { k:'rose', src:'design-rose.png', label:'Rose line art',
     credit:'generated for this demo, free to use' }
