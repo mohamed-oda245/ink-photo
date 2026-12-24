@@ -42,6 +42,9 @@
     padding:8px 10px;font-size:12px;width:100%}
   .split{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .note{font-size:11px;color:#6f6f78;line-height:1.6;margin-top:8px}
+  .facts{display:flex;flex-direction:column;gap:6px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+  .facts span{font-size:11.5px;color:#8f8f99;line-height:1.5}
+  .facts b{color:#e7c9a3;font-weight:600}
   .file{display:none}
   a.wa{display:block;text-align:center;text-decoration:none;background:var(--warm);color:#141216;
     font-weight:600;font-size:12px;letter-spacing:.06em;padding:12px;border-radius:8px;margin-top:12px}
@@ -69,7 +72,6 @@
 
 <div id="stage">
   <canvas id="c"></canvas>
-  <div class="badge" id="maskBadge">skin mask on</div>
   <div class="hint" id="hint">Already on the arm. Drag to move, corner to resize.</div>
   <div id="overlay">
     <a id="bookTop" href="#" target="_blank" rel="noopener">Book this placement</a>
@@ -97,6 +99,11 @@
   </div>
   </div>
   <div class="note" id="status">Loading the skin model…</div>
+  <div class="facts">
+    <span><b>Real size</b> in centimetres, not pixels</span>
+    <span><b>On your skin</b> ink sits under the photo's texture</span>
+    <span><b>One tap</b> to send it to the studio</span>
+  </div>
 </div>
 
 <footer>
@@ -112,7 +119,7 @@ const POSE_MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmar
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const stage = document.getElementById('stage');
 const statusEl = document.getElementById('status'), hintEl = document.getElementById('hint');
-const badge = document.getElementById('maskBadge');
+const badge = { style:{} };
 
 const state = {
   photo: null,            // Image
@@ -200,17 +207,22 @@ async function initSeg(){
       baseOptions: { modelAssetPath: MODEL, delegate: "CPU" },
       runningMode: "IMAGE", outputCategoryMask: true, outputConfidenceMasks: false
     });
-    try{
-      poseModel = await PoseLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: POSE_MODEL, delegate: "CPU" },
-        runningMode: "IMAGE", numPoses: 1
-      });
-    }catch(e){ poseModel = null; }
-    statusEl.textContent = "";
+    // pose is loaded lazily: a sample body never needs it, and it is 5.6 MB
+    window.__fileset = fileset;
     if (state.photo) { buildMask(); autoPlace(); }
+    else updateStatus();
   }catch(e){
     statusEl.textContent = "Skin model could not load, so ink is shown without the skin mask. Everything else works.";
   }
+}
+async function ensurePose(){
+  if(poseModel || !window.__fileset) return;
+  try{
+    poseModel = await PoseLandmarker.createFromOptions(window.__fileset, {
+      baseOptions: { modelAssetPath: POSE_MODEL, delegate: "CPU" },
+      runningMode: "IMAGE", numPoses: 1
+    });
+  }catch(e){ poseModel = null; }
 }
 function buildMask(){
   if(!segmenter || !state.photo) return;
@@ -237,13 +249,166 @@ function buildMask(){
     const tc = tmp.getContext('2d'); tc.drawImage(m,0,0);
     const r = 3*dpr;
     for(const [ox,oy] of [[-r,0],[r,0],[0,-r],[0,r],[-r,-r],[r,r],[-r,r],[r,-r]]) mc.drawImage(tmp,ox,oy);
+    // fill interior holes (hair, creases, a strap) so the mask is the limb itself,
+    // not a patchwork that cuts the ink in half
+    try{
+      const img = mc.getImageData(0,0,m.width,m.height), dd = img.data, W2 = m.width;
+      for(let y=0;y<m.height;y++){
+        const row = y*W2;
+        let a=-1, b=-1;
+        for(let x=0;x<W2;x++){ if(dd[(row+x)*4+3] > 120){ if(a<0) a=x; b=x; } }
+        if(a<0) continue;
+        let gapStart=-1;
+        for(let x=a;x<=b;x++){
+          if(dd[(row+x)*4+3] > 120){ if(gapStart>=0 && x-gapStart < 45){ for(let k=gapStart;k<x;k++){ const i2=(row+k)*4; dd[i2]=255; dd[i2+1]=255; dd[i2+2]=255; dd[i2+3]=255; } } gapStart=-1; }
+          else if(gapStart<0) gapStart=x;
+        }
+      }
+      mc.putImageData(img,0,0);
+    }catch(e){}
+    // hair mask, so hair can be drawn back over the ink
+    const hair = document.createElement('canvas'); hair.width = m.width; hair.height = m.height;
+    const hc = hair.getContext('2d'); const hd = hc.createImageData(m.width, m.height);
+    for(let y=0;y<m.height;y++){
+      const sy = Math.min(mh-1, (y/m.height*mh)|0);
+      for(let x=0;x<m.width;x++){
+        const sx = Math.min(mw-1, (x/m.width*mw)|0);
+        if(data[sy*mw+sx]===1){ const i=(y*m.width+x)*4; hd.data[i+3]=255; }
+      }
+    }
+    hc.putImageData(hd,0,0);
+    state.hairCanvas = hair;
+    // feathered silhouette: the skin mask blurred, used to fade ink near the edge
+    const soft = document.createElement('canvas'); soft.width=m.width; soft.height=m.height;
+    const sc2 = soft.getContext('2d'); sc2.filter='blur('+(6*dpr)+'px)'; sc2.drawImage(m,0,0);
+    state.maskSoft = soft;
     state.maskCanvas = m;
     state.skinRatio = skin/(m.width*m.height);
     state.maskOk = state.skinRatio > 0.02;
-    badge.style.display = state.maskOk ? 'block' : 'none';
+
     if(!state.maskOk) statusEl.textContent = "Not much skin in this photo. Ink shows without the mask, so it may sit over clothes. Try a straight-on photo in even light.";
+    if(state.maskOk && state.design){
+      const pb = state.pendingBody;
+      if(pb){ state.pendingBody = null; state.sampleLocked = false; autoPlace();
+        state.reqCm = pb.cm; state.sizeCm = pb.cm; fitToLimb(); state.sampleLocked = true; }
+      else fitToLimb();
+      const si = document.getElementById('size'); if(si) si.value = Math.min(40, Math.max(2, state.sizeCm));
+      const ri = document.getElementById('rot'); if(ri) ri.value = Math.max(-180, Math.min(180, state.rot));
+      syncLabels(); }
     render();
   }catch(e){ state.maskCanvas=null; state.maskOk=false; }
+}
+
+// ---------- photo caches for the ink compositor ----------
+let photoBuf = null;        // ImageData of the photo at canvas size
+let lumBuf = null;          // Float32Array luminance 0..1
+let lumBlur = null;         // blurred luminance for shading
+let cacheKey = '';
+
+function buildPhotoCache(){
+  if(!state.photo) return;
+  const key = cv.width+'x'+cv.height+'|'+state.photo.src.slice(-24);
+  if(cacheKey === key && photoBuf) return;
+  const W = cv.width, H = cv.height;
+  const tmp = document.createElement('canvas'); tmp.width=W; tmp.height=H;
+  const tc = tmp.getContext('2d'); tc.drawImage(state.photo, 0, 0, W, H);
+  photoBuf = tc.getImageData(0,0,W,H);
+  lumBuf = new Float32Array(W*H);
+  for(let i=0,p=0;i<W*H;i++,p+=4){
+    lumBuf[i] = (0.2126*photoBuf.data[p] + 0.7152*photoBuf.data[p+1] + 0.0722*photoBuf.data[p+2])/255;
+  }
+  // separable box blur, radius scaled to the canvas
+  const r = Math.max(3, Math.round(W*0.008));
+  const tmpA = new Float32Array(W*H), tmpB = new Float32Array(W*H);
+  for(let y=0;y<H;y++){
+    let sum=0; const row=y*W;
+    for(let x=-r;x<=r;x++) sum += lumBuf[row+Math.min(W-1,Math.max(0,x))];
+    for(let x=0;x<W;x++){
+      tmpA[row+x] = sum/(2*r+1);
+      sum -= lumBuf[row+Math.min(W-1,Math.max(0,x-r))];
+      sum += lumBuf[row+Math.min(W-1,Math.max(0,x+r+1))];
+    }
+  }
+  for(let x=0;x<W;x++){
+    let sum=0;
+    for(let y=-r;y<=r;y++) sum += tmpA[Math.min(H-1,Math.max(0,y))*W+x];
+    for(let y=0;y<H;y++){
+      tmpB[y*W+x] = sum/(2*r+1);
+      sum -= tmpA[Math.min(H-1,Math.max(0,y-r))*W+x];
+      sum += tmpA[Math.min(H-1,Math.max(0,y+r+1))*W+x];
+    }
+  }
+  lumBlur = tmpB;
+  cacheKey = key;
+}
+
+// ink compositor: darkens the photo through the design's alpha, keeps skin texture
+let softBuf = null, hairBuf = null, softKey = '';
+function buildMaskCaches(){
+  const key = cv.width+'x'+cv.height+'|'+(state.maskCanvas?state.maskCanvas.width:0);
+  if(softKey === key && softBuf) return;
+  if(state.maskSoft){
+    const W=cv.width,H=cv.height;
+    const c=document.createElement('canvas'); c.width=W; c.height=H;
+    const cx=c.getContext('2d'); cx.drawImage(state.maskSoft,0,0,W,H);
+    softBuf = cx.getImageData(0,0,W,H).data;
+  } else softBuf = null;
+  if(state.hairCanvas){
+    const W=cv.width,H=cv.height;
+    const c=document.createElement('canvas'); c.width=W; c.height=H;
+    const cx=c.getContext('2d'); cx.drawImage(state.hairCanvas,0,0,W,H);
+    hairBuf = cx.getImageData(0,0,W,H).data;
+  } else hairBuf = null;
+  softKey = key;
+}
+// cheap stable hash for needle irregularity along the stroke edge
+function jitter(i){ const x = Math.sin(i*12.9898)*43758.5453; return x - Math.floor(x); }
+
+function compositeInk(layerCanvas){
+  buildPhotoCache();
+  buildMaskCaches();
+  if(!photoBuf) return;
+  const W = cv.width, H = cv.height;
+  const A = layerCanvas.getContext('2d').getImageData(0,0,W,H).data;
+  const P = photoBuf.data;
+  const out = ctx.createImageData(W,H);
+  const O = out.data;
+  const strength = state.mode === 'fresh' ? 0.84 : 0.56;   // healed sits much lighter
+  for(let i=0,p=0;i<W*H;i++,p+=4){
+    let a = A[p+3]/255;
+    if(a <= 0.002){ O[p]=P[p]; O[p+1]=P[p+1]; O[p+2]=P[p+2]; O[p+3]=255; continue; }
+    // fade toward the limb silhouette instead of a binary cut
+    if(softBuf && !window.__dbgNoSoft){ const m = softBuf[p+3]/255; a *= Math.min(1, m/0.55); }
+    // needle irregularity: the edge is not a printed line
+    a *= 0.90 + 0.20*jitter(i);
+    if(window.__dbgA){ const v=Math.round(a*255); O[p]=O[p+1]=O[p+2]=v; O[p+3]=255; continue; }
+    if(a <= 0.002){ O[p]=P[p]; O[p+1]=P[p+1]; O[p+2]=P[p+2]; O[p+3]=255; continue; }
+    const L = lumBuf[i], Lb = lumBlur[i];
+    const detail = L - Lb;
+    // ink darkens with the photo's own light: shadows hold more, highlights lift
+    const shade = 0.78 + 0.32*(1 - Lb);
+    const cell = (((i/W)|0)>>3)*W + (((i%W)|0)>>3);
+    const mott = 0.90 + 0.18*jitter(cell*13);
+    const d = Math.min(0.90, a * strength * shade * mott);
+    // ink colour comes from the local skin tone, not a constant black
+    const ir = P[p]*0.16 + 5, ig = P[p+1]*0.16 + 6, ib = P[p+2]*0.20 + 11;
+    let r = P[p]*(1-d) + ir*d;
+    let g = P[p+1]*(1-d) + ig*d;
+    let b = P[p+2]*(1-d) + ib*d;
+    // the photo's own grain survives inside the stroke, multiplicatively so it cannot wash the ink out
+    const tex = 1 + detail*2.6*a;
+    r *= tex; g *= tex; b *= tex;
+    // arm hair drawn back over the ink at partial alpha
+    if(hairBuf && !window.__dbgNoHair){
+      const hm = hairBuf[p+3]/255;
+      if(hm > 0.25){ const k = Math.min(0.45, hm*0.5); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
+    }
+    O[p]   = r < 0 ? 0 : r > 255 ? 255 : r;
+    O[p+1] = g < 0 ? 0 : g > 255 ? 255 : g;
+    O[p+2] = b < 0 ? 0 : b > 255 ? 255 : b;
+    O[p+3] = 255;
+  }
+  ctx.save(); ctx.setTransform(1,0,0,1,0,0); ctx.putImageData(out,0,0); ctx.restore();
 }
 
 // ---------- render ----------
@@ -256,9 +421,112 @@ function layout(){
   cv.style.width = w+'px'; cv.style.height = h+'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);
 }
+// the ink's own bounding box inside the design canvas (0..1), so size and placement
+// talk about the tattoo, not the empty margin around it
+function bboxOf(img){
+  if(!img) return {x0:0,y0:0,x1:1,y1:1};
+  if(img.__bbox) return img.__bbox;
+  const N = 160;
+  const c = document.createElement('canvas'); c.width=N; c.height=N;
+  const x = c.getContext('2d'); x.drawImage(img,0,0,N,N);
+  const d = x.getImageData(0,0,N,N).data;
+  let x0=N,y0=N,x1=-1,y1=-1;
+  for(let yy=0;yy<N;yy++) for(let xx=0;xx<N;xx++){
+    if(d[(yy*N+xx)*4+3] > 24){ if(xx<x0)x0=xx; if(xx>x1)x1=xx; if(yy<y0)y0=yy; if(yy>y1)y1=yy; }
+  }
+  img.__bbox = (x1<0) ? {x0:0,y0:0,x1:1,y1:1}
+    : {x0:x0/N, y0:y0/N, x1:(x1+1)/N, y1:(y1+1)/N};
+  img.__adata = d;
+  return img.__bbox;
+}
 function designSizePx(){
-  if(state.ppcm > 0) return state.sizeCm * state.ppcm;      // photo px
-  return Math.min(cv.width, cv.height*dpr) * (state.sizeCm/40); // fallback
+  const d = state.design;
+  const ppcm = state.ppcm > 0 ? state.ppcm : Math.min(cv.width/dpr, cv.height/dpr)/40;
+  if(!d) return state.sizeCm * ppcm;
+  const b = bboxOf(d), asp = d.height/d.width;
+  const longest = Math.max(b.x1-b.x0, (b.y1-b.y0)*asp);   // fraction of canvas width
+  const cm = state.reqCm || state.sizeCm || 8;
+  return (cm * ppcm) / Math.max(0.05, longest);
+}
+function contentPx(){
+  const d = state.design; if(!d) return {w:0,h:0};
+  const b = bboxOf(d), asp = d.height/d.width;
+  return { w:(b.x1-b.x0)*state.w, h:(b.y1-b.y0)*state.w*asp };
+}
+let maskSrc = null, maskBuf = null;
+function maskData(){
+  if(!state.maskCanvas) return null;
+  if(maskBuf && maskSrc === state.maskCanvas) return maskBuf;
+  maskBuf = state.maskCanvas.getContext('2d').getImageData(0,0,state.maskCanvas.width,state.maskCanvas.height);
+  maskSrc = state.maskCanvas;
+  return maskBuf;
+}
+// local limb width, measured across the limb (perpendicular to its axis) through the
+// design's centre, so the hand or a second limb in the same row cannot fool it
+function limbWidthAt(){
+  const md = maskData(); if(!md) return null;
+  const m = state.maskCanvas;
+  const a = state.rot*Math.PI/180, dx = Math.cos(a), dy = Math.sin(a);   // across the limb
+  const inside = t => {
+    const x = Math.round((state.x + t*dx)*dpr), y = Math.round((state.y + t*dy)*dpr);
+    if(x<0||y<0||x>=m.width||y>=m.height) return false;
+    return md.data[(y*m.width+x)*4+3] > 140;
+  };
+  if(!inside(0)) return null;
+  let l=0, r=0;
+  while(l>-420 && inside(l-1)) l--;
+  while(r<420 && inside(r+1)) r++;
+  return [l, r];
+}
+// keep the ink on the limb: shrink until the tattoo's own box sits inside the skin,
+// then nudge it back over the middle of the limb
+function insideSkin(xCss, yCss){
+  const md = maskData(); if(!md) return true;
+  const m = state.maskCanvas;
+  const x = Math.round(xCss*dpr), y = Math.round(yCss*dpr);
+  if(x<0||y<0||x>=m.width||y>=m.height) return false;
+  return md.data[(y*m.width+x)*4+3] > 120;
+}
+function fitToLimb(){
+  if(!state.design || !state.maskOk || !(state.w > 2)) return;
+  // sit across the middle of the limb, not on its edge
+  let span = limbWidthAt();
+  if(span){ const o0 = (span[0]+span[1])/2;
+    if(Math.abs(o0) > 0.5){ const a0 = state.rot*Math.PI/180;
+      state.x += o0*Math.cos(a0); state.y += o0*Math.sin(a0); span = limbWidthAt() || span; } }
+  if(!span) return;
+  state.w = designSizePx();
+  const b = bboxOf(state.design), asp = state.design.height/state.design.width;
+  const width = span[1]-span[0];
+  // the limb is ~9 cm across on an adult forearm: use the measured width as the ruler
+  if(!state.calibrated && !state.ppcmLocked && width > 20){ state.ppcm = width/9.0; state.ppcmLocked = true; }
+  state.w = designSizePx();
+  let cw0 = (b.x1-b.x0)*state.w;
+  const maxW = Math.min(width*0.72, width-6);
+  if(cw0 > maxW && cw0 > 4){ const k = maxW/cw0; state.w *= k; }
+  // how much of the ink actually lands on skin, sampled through the design's own alpha
+  const ratio = () => {
+    const d0 = state.design, A = d0.__adata; if(!A) return 1;
+    const N = 160, asp = d0.height/d0.width, dh = state.w*asp;
+    const a = state.rot*Math.PI/180, ca = Math.cos(a), sa = Math.sin(a);
+    let ink = 0, on = 0;
+    for(let v=0;v<N;v+=2) for(let u=0;u<N;u+=2){
+      if(A[(v*N+u)*4+3] <= 60) continue;
+      const px = (u/N-0.5)*state.w, py = (v/N-0.5)*dh;
+      ink++;
+      if(insideSkin(state.x+px*ca-py*sa, state.y+px*sa+py*ca)) on++;
+    }
+    return ink ? on/ink : 1;
+  };
+  let tries = 0;
+  while(false && tries++ < 8) state.w *= 0.95;
+  const a = state.rot*Math.PI/180, ca = Math.cos(a), sa = Math.sin(a);
+  const cw3 = (b.x1-b.x0)*state.w/2;
+  const lo = span[0]+2.5+cw3, hi = span[1]-2.5-cw3;
+  const o = (hi > lo) ? Math.max(lo, Math.min(hi, 0)) : (span[0]+span[1])/2;
+  if(o){ state.x += o*ca; state.y += o*sa; }
+  const cp = contentPx();
+  if(state.ppcm > 0) state.sizeCm = Math.round(Math.max(cp.w,cp.h)/state.ppcm*10)/10;
 }
 function warpedDesign(dw){
   const src = state.design; if(!src) return null;
@@ -267,29 +535,25 @@ function warpedDesign(dw){
   const out = document.createElement('canvas');
   out.width = Math.max(2, Math.round(dw*res)); out.height = Math.max(2, Math.round(dh*res));
   const o = out.getContext('2d');
-  const c = state.curve, N = 72;
-  const k = Math.sin(Math.PI/2*Math.max(c, 0.001)) || 1;
+  const c = state.curve, N = 96;
+  // cylinder projection: screen x -> asin(x). Edges compress, the middle stays true.
+  const map = x => {
+    if(c < 0.02) return x;
+    const k = Math.PI/2 * (0.5 + 0.5*c);
+    return Math.asin(Math.max(-0.999, Math.min(0.999, x*k)))/k;
+  };
   for(let i=0;i<N;i++){
     const x0 = i/N*2-1, x1 = (i+1)/N*2-1;
-    const u0 = c < 0.02 ? x0 : Math.sin(x0*Math.PI/2)/k;
-    const u1 = c < 0.02 ? x1 : Math.sin(x1*Math.PI/2)/k;
+    const u0 = map(x0), u1 = map(x1);
     const sw = (u1-u0)*src.width;
     if(sw <= 0.01) continue;
     o.drawImage(src, (u0*0.5+0.5)*src.width, 0, Math.max(sw,0.5), src.height,
       (i/N)*out.width, 0, out.width/N+0.6, out.height);
   }
-  if(c > 0.03){
-    const g = o.createLinearGradient(0,0,out.width,0);
-    g.addColorStop(0,'rgba(0,0,0,'+(0.10+0.22*c)+')');
-    g.addColorStop(0.18,'rgba(0,0,0,0)');
-    g.addColorStop(0.82,'rgba(0,0,0,0)');
-    g.addColorStop(1,'rgba(0,0,0,'+(0.10+0.22*c)+')');
-    o.globalCompositeOperation='source-atop'; o.fillStyle=g; o.fillRect(0,0,out.width,out.height);
-  }
   return out;
 }
 function inkAlpha(){ return state.mode === 'fresh' ? 0.85 : 0.78; }
-function inkFilter(){ return state.mode === 'fresh' ? 'blur(0.6px) contrast(1.02) saturate(0.85)' : 'blur(1.3px) saturate(0.8) contrast(0.96)'; }
+function inkFilter(){ return state.mode === 'fresh' ? 'blur(0.9px) contrast(1.02) saturate(0.85)' : 'blur(1.6px) saturate(0.8) contrast(0.96)'; }
 
 function render(){
   if(!state.photo) return;
@@ -308,23 +572,20 @@ function render(){
   const lc = layer.getContext('2d'); lc.setTransform(dpr,0,0,dpr,0,0);
   lc.translate(state.x, state.y); lc.rotate(state.rot*Math.PI/180);
   // ink diffusion: a soft wider pass under the crisp one, so the edge is not a marker line
-  lc.globalAlpha = 0.5; lc.filter = 'blur(' + Math.max(1.6, dw*0.022) + 'px)';
-  lc.drawImage(warped, -dw/2*1.04, -dh/2*1.04, dw*1.04, dh*1.04);
   lc.globalAlpha = 1; lc.filter = 'none';
-  lc.drawImage(warped, -dw/2, -dh/2, dw, dh);
+  const bb = bboxOf(state.design);
+  const bcx = (bb.x0+bb.x1)/2, bcy = (bb.y0+bb.y1)/2;
+  lc.drawImage(warped, -bcx*dw, -bcy*dh, dw, dh);
   if(state.maskOk && state.maskCanvas){
     lc.setTransform(1,0,0,1,0,0);
     lc.globalCompositeOperation='destination-in';
     lc.drawImage(state.maskCanvas,0,0);
     lc.globalCompositeOperation='source-over';
   }
-  ctx.save();
-  ctx.globalCompositeOperation='multiply';
-  ctx.globalAlpha = inkAlpha();
-  ctx.filter = inkFilter();
-  ctx.drawImage(layer,0,0,W,H);
-  ctx.restore();
-  if(!window.__exporting && touched) drawHandles(dw,dh);
+  window.__lastLayer = layer;
+  compositeInk(layer);
+  const cpx = contentPx();
+  if(!window.__exporting && touched) drawHandles(Math.max(8,cpx.w), Math.max(8,cpx.h));
 }
 function drawHandles(dw,dh){
   ctx.save();
@@ -392,6 +653,7 @@ function curveForWidth(widthCm){
 
 function autoPlace(){
   if(!state.photo || !state.design) return;
+  if(state.sampleLocked) return;
   const W = cv.width/dpr, H = cv.height/dpr;
   const segs = poseSegments();
   if(segs && segs.length && segs[0].score > 0.035){
@@ -404,10 +666,10 @@ function autoPlace(){
     const ang = Math.atan2(s0.q.y - s0.p.y, s0.q.x - s0.p.x)*180/Math.PI;
     state.rot = Math.round(ang + 90);
     const heightCm = Math.max(6, Math.min(24, s0.cm * 0.5));
-    state.sizeCm = Math.round(heightCm*10)/10;
-    const asp = state.design.height/state.design.width;    // >1 = tall
-    state.w = (heightCm/asp) * ppcm;                        // w is design width in px
+    state.sizeCm = Math.round(heightCm*10)/10; state.reqCm = state.sizeCm;
+    state.w = designSizePx();
     state.curve = curveForWidth(s0.width * s0.cm);
+    fitToLimb();
     lastAuto = { seg: s0.label, ppcm: Math.round(ppcm*10)/10, cm: state.sizeCm, source:'pose' };
   } else if(state.maskOk){
     const m = state.maskCanvas; if(!m) return;
@@ -470,11 +732,11 @@ function autoPlace(){
     state.ppcm = ppcm;
     state.x = mx + ca*ac;
     state.y = my + sa*ac;
-    state.rot = Math.round(th*180/Math.PI - 90);
-    const heightCm = 11;
-    state.sizeCm = heightCm;
-    state.w = (heightCm/(state.design.height/state.design.width))*ppcm;
+    state.rot = Math.round(th*180/Math.PI - 90);   // design width across the limb, body along it
+    state.sizeCm = 11; state.reqCm = 11;
+    state.w = designSizePx();
     state.curve = Math.min(0.62, curveForWidth(limbCm));
+    fitToLimb();
     lastAuto = { seg:'skin outline', ppcm: Math.round(ppcm*10)/10, cm: heightCm, source:'mask' };
     window.__dbgMask = { n, length: Math.round(length), widthPx: Math.round(widthPx), th: Math.round(th*180/Math.PI) };
   }
@@ -486,16 +748,21 @@ function autoPlace(){
 
 function updateStatus(){
   if(!lastAuto){ statusEl.textContent = ""; return; }
-  statusEl.textContent = "Placed on the " + lastAuto.seg.toLowerCase() + " automatically, "
-    + lastAuto.cm.toFixed(0) + " cm, sized from the limb (" + lastAuto.ppcm + " px per cm). Move it if you want.";
+  const where = state.bodyLabel ? ('the ' + state.bodyLabel.toLowerCase())
+    : (lastAuto.seg === 'skin outline' ? 'the limb in your photo' : ('the ' + lastAuto.seg.toLowerCase()));
+  const how = state.calibrated
+    ? 'measured against a bank card'
+    : 'estimated, tap Set real size to measure it';
+  const cm = (state.sizeCm || lastAuto.cm).toFixed(1).replace('.0','');
+  statusEl.textContent = "On " + where + " at " + cm + " cm, " + how + ".";
 }
 
 // ---------- photos ----------
 function loadImage(src){ return new Promise((res,rej)=>{ const i=new Image(); i.crossOrigin='anonymous';
   i.onload=()=>res(i); i.onerror=rej; i.src=src; }); }
 async function setPhoto(src, name){
-  state.photo = await loadImage(src); state.photoName = name;
-  state.ppcm = 0; state.sizeCm = 12; document.getElementById('size').value = 12;
+  state.photo = await loadImage(src); state.photoName = name; state.bodyLabel = null;
+  state.ppcm = 0; state.ppcmLocked = false; state.sizeCm = 12; document.getElementById('size').value = 12;
   layout();
   state.x = cv.width/dpr*0.5; state.y = cv.height/dpr*0.5;
   state.w = designSizePx();
@@ -503,11 +770,27 @@ async function setPhoto(src, name){
   render(); buildMask(); setTimeout(autoPlace, 60);
 }
 const BODIES = [
-  { id:'forearm', label:'Forearm', src:'body-forearm.jpg', x:0.44, y:0.47, cm:11, rot:-22, curve:0.55 },
-  { id:'upperarm', label:'Upper arm', src:'body-upperarm.jpg', x:0.55, y:0.42, cm:13, rot:-8, curve:0.6 }
+  { id:'forearm', label:'Forearm', src:'body-forearm.jpg', x:0.44, y:0.47, cm:8, rot:-22, curve:0.55 },
+  { id:'upperarm', label:'Upper arm', src:'body-upperarm.jpg', x:0.55, y:0.42, cm:10, rot:-8, curve:0.6 }
 ];
 async function useBody(b){
-  await setPhoto(b.src, b.label);   // setPhoto runs the automatic placement
+  state.sampleLocked = true;
+  state.pendingBody = b;
+  state.bodyLabel = b.label;
+  await setPhoto(b.src, b.label);
+  const W = cv.width/dpr, H = cv.height/dpr;
+  state.ppcm = sampleScale(b) * W/1200;
+  state.sizeCm = b.cm; state.reqCm = b.cm;
+  state.rot = b.rot;
+  state.curve = b.curve;
+  state.x = W*b.x; state.y = H*b.y;
+  state.w = designSizePx();
+  state.calibrated = false;
+  lastAuto = { seg: b.label, cm: b.cm, source:'sample' };
+  document.getElementById('size').value = Math.min(40, Math.max(2, state.sizeCm));
+  document.getElementById('rot').value = b.rot;
+  document.getElementById('curve').value = Math.round(b.curve*100);
+  syncLabels(); render(); updateStatus();
 }
 // cm calibration assumes nothing until the user sets it; sample bodies carry a known scale
 // (each sample photo was framed so the limb is ~9.5 cm across at the design's row)
@@ -543,8 +826,11 @@ document.getElementById('designFile').onchange = e=>{
 document.getElementById('photoFile').onchange = e=>{
   const f = e.target.files[0]; if(!f) return;
   const url = URL.createObjectURL(f);
-  setPhoto(url, f.name).then(()=>{ state.ppcm = 0; statusEl.textContent =
-    "Photo loaded. Use Set real size and tap two corners of a bank card so the tattoo is the right size."; });
+  state.sampleLocked = false;
+  setPhoto(url, f.name).then(async ()=>{
+    await ensurePose();
+    autoPlace();
+  });
 };
 
 // ---------- placement suggestions by design shape ----------
@@ -585,9 +871,10 @@ function applySegment(s0){
   state.y = s0.p.y + (s0.q.y - s0.p.y)*t;
   state.rot = Math.round(Math.atan2(s0.q.y-s0.p.y, s0.q.x-s0.p.x)*180/Math.PI + 90);
   const heightCm = Math.max(6, Math.min(24, s0.cm * 0.5));
-  state.sizeCm = Math.round(heightCm*10)/10;
-  state.w = (heightCm/(state.design.height/state.design.width))*ppcm;
+  state.sizeCm = Math.round(heightCm*10)/10; state.reqCm = state.sizeCm;
+  state.w = designSizePx();
   state.curve = curveForWidth(s0.width * s0.cm);
+  fitToLimb();
   lastAuto = { seg: s0.label, ppcm: Math.round(ppcm*10)/10, cm: state.sizeCm, source:'pose' };
   document.getElementById('size').value = Math.min(40, Math.max(2, state.sizeCm));
   document.getElementById('rot').value = Math.max(-180, Math.min(180, state.rot));
@@ -648,7 +935,8 @@ function finishCal(){
   const [a,b] = state.calPts;
   const px = Math.hypot(a.x-b.x, a.y-b.y);
   state.ppcm = px/8.56;                       // card long edge in cm
-  state.sizeCm = Math.round(state.w/state.ppcm*10)/10;
+  state.calibrated = true;
+  state.w = designSizePx();
   document.getElementById('size').value = Math.min(40, Math.max(2, state.sizeCm));
   state.calibrating = false; calBar.style.display='none'; state.calPts = [];
   statusEl.textContent = "Real size set: " + (Math.round(px/8.56*10)/10) + " pixels per cm. The tattoo now shows its true width.";
@@ -657,12 +945,13 @@ function finishCal(){
 
 // ---------- controls ----------
 function syncLabels(){
-  document.getElementById('sizeVal').textContent = state.sizeCm.toFixed(1).replace('.0','')+' cm';
+  const honest = state.calibrated ? ' measured' : ' est.';
+  document.getElementById('sizeVal').textContent = state.sizeCm.toFixed(1).replace('.0','')+' cm'+honest;
   document.getElementById('curveVal').textContent = Math.round(state.curve*100)+'%';
   document.getElementById('rotVal').textContent = Math.round(state.rot)+'°';
 }
-document.getElementById('size').oninput = e=>{ state.sizeCm = parseFloat(e.target.value);
-  if(state.ppcm>0) state.w = state.sizeCm*state.ppcm; syncLabels(); render(); };
+document.getElementById('size').oninput = e=>{ state.sizeCm = parseFloat(e.target.value); state.reqCm = state.sizeCm;
+  state.w = designSizePx(); fitToLimb(); syncLabels(); render(); };
 document.getElementById('curve').oninput = e=>{ state.curve = parseFloat(e.target.value)/100; syncLabels(); render(); };
 document.getElementById('rot').oninput = e=>{ state.rot = parseFloat(e.target.value); syncLabels(); render(); };
 document.getElementById('fineBtn').onclick = ()=>{
@@ -678,11 +967,33 @@ healedBtn.onclick = ()=>{ state.mode='healed'; healedBtn.classList.add('on'); fr
 document.getElementById('studio').oninput = e=>{ state.studio = e.target.value || 'YOUR STUDIO';
   document.getElementById('studioName').textContent = state.studio.toUpperCase(); };
 document.getElementById('wa').oninput = e=>{ state.wa = e.target.value.trim(); refreshBook(); };
+function exportBeforeAfter(){
+  const W = 1600, H = 1000, pad = 28, half = (W - pad*3)/2;
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const o = out.getContext('2d');
+  o.fillStyle = '#0b0b0d'; o.fillRect(0,0,W,H);
+  const src = document.createElement('canvas');
+  src.width = cv.width; src.height = cv.height;
+  const sc = src.getContext('2d'); sc.drawImage(state.photo,0,0,cv.width,cv.height);
+  const ar = cv.width/cv.height;
+  const dh = H - pad*2 - 54, dw = dh*ar;
+  // before
+  o.drawImage(src, pad, pad+54, Math.min(dw, half), Math.min(dw, half)/ar);
+  // after
+  o.drawImage(cv, pad*2+Math.min(dw, half), pad+54, Math.min(dw, half), Math.min(dw, half)/ar);
+  o.fillStyle = '#8b8b95'; o.font = '500 20px Helvetica, Arial';
+  o.fillText('BEFORE', pad, pad+30);
+  o.fillText('AFTER', pad*2+Math.min(dw, half), pad+30);
+  o.fillStyle = '#e7c9a3'; o.font = '600 22px Helvetica, Arial';
+  const label = (state.studio || 'YOUR STUDIO').toUpperCase() + '  ·  ' + state.designName + '  ·  ' + state.sizeCm.toFixed(0) + ' cm';
+  o.fillText(label, pad, H-24);
+  return out;
+}
 document.getElementById('save').onclick = async ()=>{
   window.__exporting = true; render();
   const a = document.createElement('a');
-  a.download = 'tattoo-preview.png';
-  a.href = cv.toDataURL('image/png');
+  a.download = 'tattoo-before-after.png';
+  a.href = exportBeforeAfter().toDataURL('image/png');
   a.click();
   window.__exporting = false; setTimeout(render, 60);
   const copied = await copyBrief();
@@ -692,6 +1003,7 @@ document.getElementById('save').onclick = async ()=>{
   refreshBook();
 };
 window.refreshBook = refreshBook;
+window.__state = state; window.__maskTest = insideSkin; window.__span = limbWidthAt; window.render = render; window.__warped = warpedDesign; window.__designSizePx = designSizePx;
 addEventListener('resize', ()=>{ if(!state.photo) return; const px = state.x/(cv.width/dpr), py = state.y/(cv.height/dpr);
   layout(); state.x = px*cv.width/dpr; state.y = py*cv.height/dpr; render(); });
 
