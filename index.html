@@ -481,7 +481,7 @@ function autoPlace(){
   document.getElementById('size').value = Math.min(40, Math.max(2, state.sizeCm));
   document.getElementById('rot').value = Math.max(-180, Math.min(180, state.rot));
   document.getElementById('curve').value = Math.round(state.curve*100);
-  syncLabels(); render(); updateStatus();
+  syncLabels(); render(); updateStatus(); if(window.refreshBook) refreshBook();
 }
 
 function updateStatus(){
@@ -677,18 +677,51 @@ freshBtn.onclick = ()=>{ state.mode='fresh'; freshBtn.classList.add('on'); heale
 healedBtn.onclick = ()=>{ state.mode='healed'; healedBtn.classList.add('on'); freshBtn.classList.remove('on'); render(); };
 document.getElementById('studio').oninput = e=>{ state.studio = e.target.value || 'YOUR STUDIO';
   document.getElementById('studioName').textContent = state.studio.toUpperCase(); };
-document.getElementById('wa').oninput = e=>{ state.wa = e.target.value.trim();
-  document.getElementById('bookTop').href = state.wa || '#'; };
-document.getElementById('save').onclick = ()=>{
+document.getElementById('wa').oninput = e=>{ state.wa = e.target.value.trim(); refreshBook(); };
+document.getElementById('save').onclick = async ()=>{
   window.__exporting = true; render();
   const a = document.createElement('a');
   a.download = 'tattoo-preview.png';
   a.href = cv.toDataURL('image/png');
   a.click();
   window.__exporting = false; setTimeout(render, 60);
+  const copied = await copyBrief();
+  statusEl.textContent = copied
+    ? 'Preview saved. The brief is copied: paste it in WhatsApp and attach the image.'
+    : 'Preview saved. Attach it in WhatsApp with your placement and size.';
+  refreshBook();
 };
+window.refreshBook = refreshBook;
 addEventListener('resize', ()=>{ if(!state.photo) return; const px = state.x/(cv.width/dpr), py = state.y/(cv.height/dpr);
   layout(); state.x = px*cv.width/dpr; state.y = py*cv.height/dpr; render(); });
+
+// ---------- bridge: preview -> studio assistant ----------
+function briefText(){
+  const place = (lastAuto && lastAuto.seg) ? lastAuto.seg.toLowerCase() : 'forearm';
+  const lines = [
+    'Try-on preview from your website',
+    'Design: ' + (state.designName === 'upload' ? 'my own artwork' : state.designName),
+    'Placement: ' + place,
+    'Size: ' + state.sizeCm.toFixed(1).replace('.0','') + ' cm',
+    'Ink: ' + (state.mode === 'fresh' ? 'fresh' : 'healed') + ' preview',
+    '',
+    'I would like to book this. I am attaching the preview image.'
+  ];
+  return lines.join('\n');
+}
+function waLink(){
+  const num = (state.wa.match(/(\d{8,})/) || [])[1] || '';
+  return 'https://wa.me/' + num + '?text=' + encodeURIComponent(briefText());
+}
+function refreshBook(){
+  const a = document.getElementById('bookTop');
+  a.href = waLink();
+  a.textContent = state.wa ? 'Book on WhatsApp' : 'Send preview to the studio';
+}
+async function copyBrief(){
+  const t = briefText();
+  try { await navigator.clipboard.writeText(t); return true; } catch(e){ return false; }
+}
 
 // ---------- start ----------
 state.design = DES[state.designName];
@@ -697,6 +730,7 @@ await useBody(BODIES[0]);
 document.querySelector('.b').classList.add('on');
 drawSuggestions();
 document.getElementById('studioRow').style.display='none';
+refreshBook();
 initSeg();
 window.__ready = true;
 </script>
