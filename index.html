@@ -937,7 +937,6 @@ function updateStatus(){
   try{ const cp = contentPx(); if(state.ppcm > 0 && cp){
     const longCm = Math.max(cp.w, cp.h)/state.ppcm, acrossCm = Math.min(cp.w, cp.h)/state.ppcm;
     dim = ' long, ' + acrossCm.toFixed(1) + ' cm across';
-    if(Math.abs(longCm - (state.sizeCm||0)) > 0.3) dim = '';
   } }catch(e){}
   statusEl.textContent = "On " + where + " at " + cm + " cm" + dim + ", " + how + ".";
   selfCheck();
