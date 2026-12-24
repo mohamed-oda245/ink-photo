@@ -500,7 +500,7 @@ function compositeInk(layerCanvas){
     const L = lumBuf[i], Lb = lumBlur[i];
     const detail = L - Lb;
     // ink darkens with the photo's own light: shadows hold more, highlights lift
-    const shade = 0.60 + 0.62*(1 - Lb);
+    const shade = 0.42 + 1.05*(1 - Lb);
     const cell = (((i/W)|0)>>3)*W + (((i%W)|0)>>3);
     const mott = 0.97 + 0.06*jitter(cell*13);
     // density follows the needle work: a darker stroke took more passes, so it holds more ink
@@ -663,7 +663,7 @@ function fitToLimb(){
   if(!state.calibrated && !state.ppcmLocked && width > 20){ state.ppcm = width/9.0; state.ppcmLocked = true; }
   state.w = designSizePx();
   let cw0 = (b.x1-b.x0)*state.w;
-  const maxW = Math.min(width*0.80, width-6);
+  const maxW = Math.min(width*0.80, width - 2*(state.ppcm>0?state.ppcm:20) - 4);
   if(cw0 > maxW && cw0 > 4){ const k = maxW/cw0; state.w *= k; }
   // how much of the ink actually lands on skin, sampled through the design's own alpha
   const ratio = () => {
@@ -1008,7 +1008,7 @@ for(const k of ORDER){
 }
 // real artwork, credited on the page: a studio judges the drawing as hard as the app
 const ART = [
-  { k:'engraving', src:'design-engraving-v2.png', label:'Rose engraving',
+  { k:'engraving', src:'design-engraving-v3.png', label:'Rose engraving', defaultCm:11,
     credit:'Redouté, Rosa gallica regalis · public domain (Wikimedia Commons)' },
   { k:'rose', src:'design-rose.png', label:'Rose line art',
     credit:'generated for this demo, free to use' }
@@ -1020,6 +1020,7 @@ for(const a of ART){
   const th = document.createElement('img'); th.src = a.src; th.alt = a.label; b.appendChild(th);
   b.onclick = ()=>{ state.design = full; state.designName = a.k; state.designChosen = true;
     document.querySelectorAll('.d').forEach(d=>d.classList.toggle('on', d.dataset.k === a.k));
+    if(a.defaultCm){ state.reqCm = a.defaultCm; state.sizeCm = a.defaultCm; }
     const cr = document.getElementById('credit'); if(cr) cr.textContent = a.label + ' · ' + a.credit;
     drawSuggestions(); autoPlace(); };
   designsEl.insertBefore(b, designsEl.firstChild);
