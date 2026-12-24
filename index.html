@@ -342,6 +342,36 @@ function buildPhotoCache(){
   cacheKey = key;
 }
 
+
+// skin sampled in an annulus around the design (never inside it, never off the limb),
+// and the dynamic range of the fine dark structure inside the ink footprint
+let skinKey = '', skinMedian = null, inkStats = null;
+function sampleSkinAndStats(A, W, H){
+  let x0=W, y0=H, x1=-1, y1=-1;
+  for(let y=0;y<H;y+=2){ const row=y*W; for(let x=0;x<W;x+=2){ if(A[(row+x)*4+3]>16){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } } }
+  if(x1<0) return null;
+  const cx=(x0+x1)/2, cy=(y0+y1)/2, hx=Math.max(8,(x1-x0)/2), hy=Math.max(8,(y1-y0)/2);
+  const R=[],G=[],B=[], res=[];
+  const PD = (photoBuf && photoBuf.data) || photoBuf;
+  for(let y=Math.max(0,Math.floor(cy-hy*2.2)); y<Math.min(H,cy+hy*2.2); y+=2){
+    for(let x=Math.max(0,Math.floor(cx-hx*2.2)); x<Math.min(W,cx+hx*2.2); x+=2){
+      const i=y*W, pp=(i+x)*4;
+      const e=Math.sqrt(Math.pow((x-cx)/hx,2) + Math.pow((y-cy)/hy,2));
+      if(e>1.25 && e<2.0){
+        if(softBuf && softBuf[pp+3] < 200) continue;
+        R.push(PD[pp]); G.push(PD[pp+1]); B.push(PD[pp+2]);
+      }
+      if(e<=1.0 && A[pp+3]>80 && lumBuf && lumBlur && lumBlur[i+x]>0.04){
+        res.push((lumBlur[i+x]-lumBuf[i+x])/lumBlur[i+x]);
+      }
+    }
+  }
+  const med = arr => { if(!arr.length) return null; const s=arr.slice().sort((a,b)=>a-b); return s[s.length>>1]; };
+  const pc = (arr,q) => { if(!arr.length) return null; const s=arr.slice().sort((a,b)=>a-b); return s[Math.min(s.length-1,Math.floor(q*s.length))]; };
+  return { skin:{r:med(R),g:med(G),b:med(B)}, nSkin:R.length,
+           residual:{p5:pc(res,0.05), p50:pc(res,0.5), p95:pc(res,0.95), n:res.length} };
+}
+
 // ink compositor: darkens the photo through the design's alpha, keeps skin texture
 let softBuf = null, hairBuf = null, softKey = '';
 function buildMaskCaches(){
@@ -371,12 +401,26 @@ function compositeInk(layerCanvas){
   const W = cv.width, H = cv.height;
   const A = layerCanvas.getContext('2d').getImageData(0,0,W,H).data;
   const P = photoBuf.data;
+  // the ink is under the skin, so it is never the sharpest thing in the frame:
+  // a one-pixel blur of the design gives both the softened shape and the
+  // boundary band that ink diffuses into skin through
+  const blurC = document.createElement('canvas'); blurC.width=W; blurC.height=H;
+  const bc = blurC.getContext('2d'); bc.filter = 'blur(1.4px)'; bc.drawImage(layerCanvas,0,0);
+  const BA = bc.getImageData(0,0,W,H).data;
+  const sk = cv.width+'x'+cv.height+'|'+state.photo.src.slice(-20)+'|'+Math.round(state.x)+','+Math.round(state.y)+','+Math.round(state.w)+','+Math.round(state.rot);
+  if(skinKey !== sk || !skinMedian){ const sm = sampleSkinAndStats(A,W,H);
+    if(sm){ skinKey = sk; skinMedian = sm.skin; inkStats = sm.residual;
+      window.__inkStats = {skin:sm.skin, nSkin:sm.nSkin, residual:sm.residual}; } }
+  const sa = skinMedian || {r:170,g:135,b:115};
   const out = ctx.createImageData(W,H);
   const O = out.data;
-  const strength = state.mode === 'fresh' ? 0.84 : 0.56;   // healed sits much lighter
+  const strength = state.mode === 'fresh' ? 0.96 : 0.62;   // healed sits much lighter
   for(let i=0,p=0;i<W*H;i++,p+=4){
     let a = A[p+3]/255;
-    if(a <= 0.002){ O[p]=P[p]; O[p+1]=P[p+1]; O[p+2]=P[p+2]; O[p+3]=255; continue; }
+    const ab = BA[p+3]/255;                       // the stroke a pixel wider than the design
+    if(a <= 0.002 && ab <= 0.002){ O[p]=P[p]; O[p+1]=P[p+1]; O[p+2]=P[p+2]; O[p+3]=255; continue; }
+    const band = 4*ab*(1-ab);                     // 1 at the boundary, 0 inside and out
+    a = 0.72*a + 0.28*ab;                         // softened by a hair, never crisper than skin
     // fade toward the limb silhouette instead of a binary cut
     if(softBuf && !window.__dbgNoSoft){ const m = softBuf[p+3]/255; a *= Math.min(1, m/0.55); }
     // needle irregularity: the edge is not a printed line
@@ -394,16 +438,8 @@ function compositeInk(layerCanvas){
     const dens = 0.78 + 0.36*(1 - (a > 0.15 ? dL : 0.5));
     // slow blotching: a healed piece is never one even density edge to edge
     const blotch = 0.87 + 0.26*jitter(((((i/W)|0)>>6)*977 + (((i%W)|0)>>6))*7);
-    const d = Math.min(0.80, a * strength * shade * mott * dens * blotch);
-    // the ink's colour comes from this person's own skin, sampled once per photo,
-    // so it reads warm-dark on a warm arm instead of a fixed cold black
-    if(!state.skinAvg && photoBuf && softBuf){
-      const PD = photoBuf.data || photoBuf;
-      let sr=0, sg=0, sb=0, sn=0;
-      for(let q=0;q<W*H;q+=7){ const qq=q*4; if(softBuf[qq+3]>200){ sr+=PD[qq]; sg+=PD[qq+1]; sb+=PD[qq+2]; sn++; } }
-      if(sn>200) state.skinAvg = {r:sr/sn, g:sg/sn, b:sb/sn};
-    }
-    const sa = state.skinAvg || {r:170,g:135,b:115};
+    const d = Math.min(0.93, Math.pow(a,0.70) * strength * shade * mott * dens * blotch);
+    // ink is a darkened, slightly desaturated version of the skin it sits in
     const ir = sa.r*0.19 + 5, ig = sa.g*0.19 + 5, ib = sa.b*0.20 + 8;
     let r = P[p]*(1-d) + ir*d;
     let g = P[p+1]*(1-d) + ig*d;
@@ -415,15 +451,24 @@ function compositeInk(layerCanvas){
     // arm hair drawn back over the ink at partial alpha
     if(hairBuf && !window.__dbgNoHair){
       const hm = hairBuf[p+3]/255;
-      if(hm > 0.25){ const k = Math.min(0.45, hm*0.5); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
+      if(hm > 0.35){ const k = Math.min(0.30, hm*0.34); r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
     }
     // fine arm hair the segmenter cannot see: any thin dark structure in the photo
     // that sits below the local brightness is hair, a crease or a pore, and ink
     // never covers those
     if(!window.__dbgNoHair && Lb > 0.04){
       const strand = (Lb - L) / (0.12 * Lb);
-      if(strand > 0.35){ const k = Math.min(0.60, (strand - 0.35) * 1.3);
+      if(strand > 0.45){ const k = Math.min(0.34, (strand - 0.45) * 0.9);
         r = r*(1-k)+P[p]*k; g = g*(1-k)+P[p+1]*k; b = b*(1-k)+P[p+2]*k; }
+    }
+    // the outermost band of a stroke is not a printed edge: ink diffuses a fraction
+    // of a millimetre into the skin and reads a shade lighter and bluer there
+    if(band > 0.02){
+      const k = Math.min(0.10, band*0.09);
+      const lum = 0.299*r + 0.587*g + 0.114*b;
+      r = r*(1-k) + (lum*1.03 + 7)*k;
+      g = g*(1-k) + (lum*1.01 + 8)*k;
+      b = b*(1-k) + (lum*1.00 + 12)*k;
     }
     O[p]   = r < 0 ? 0 : r > 255 ? 255 : r;
     O[p+1] = g < 0 ? 0 : g > 255 ? 255 : g;
